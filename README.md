@@ -11,7 +11,8 @@ The Rust server runs on port 8000. The Rust server shows the frontend files. The
 Rust server sends your request to the Python program on port 8001. The Python
 program extracts the text from the web page. The Python program uses trafilatura
 and pysbd for this work. The Python program makes the speech with the Kokoro TTS
-program.
+program or the Kitten TTS program. The voice you select makes the program choose
+the engine.
 
 ## Engines
 
@@ -20,6 +21,10 @@ shows only the groups that are available on your computer.
 
 - **Kokoro (local server)**: the Python program makes the speech on your
   computer. This group is available when the server runs.
+- **Kitten-TTS 2 (local)**: the Python program makes the speech with the Kitten
+  TTS program. This group is available when the server runs. The program uses
+  the CPU for this engine; it does not use the GPU. The tiny Kitten models are
+  Apache-2.0. The mini model speaks 16 languages, including French.
 - **System voices**: your operating system makes the speech. This group is
   always available in a browser. Word highlight follows the system speech.
 - **Kokoro (in browser)**: the browser makes the speech with WebGPU. This group
@@ -34,6 +39,11 @@ shows only the groups that are available on your computer.
   program does not show the ElevenLabs group.
 - `ELEVENLABS_MODEL_ID`: the ElevenLabs model. Optional. The default is
   `eleven_multilingual_v2`.
+- `SOUFFLEUR_KITTEN_MODEL`: the Kitten model that the program loads. Optional.
+  The default is `KittenML/kitten-tts-2-mini`. The tiny family models are
+  `KittenML/kitten-tts-2-pico`, `KittenML/kitten-tts-2-nano`, and
+  `KittenML/kitten-tts-2-mini`. The program downloads the model the first time
+  that you use a Kitten voice.
 
 ## Read the selection in any app
 
@@ -45,7 +55,7 @@ application. See [docs/DAEMON.md](docs/DAEMON.md).
 - [uv](https://docs.astral.sh/uv/): this program makes the Python 3.12 virtual
   environment. uv can install Python 3.12 itself.
 - A Rust toolchain ([rustup](https://rustup.rs)).
-- espeak-ng: the Kokoro program uses this program to make speech.
+- espeak-ng: the speech programs use this program to make speech.
 - Node.js: you need Node.js only for the frontend tests.
 - An NVIDIA GPU: this part is optional. The program works on a CPU. CPU speed is
   faster than real time.
@@ -67,7 +77,7 @@ cd backend
 uv venv --python 3.12 .venv
 uv pip install --python .venv/bin/python torch --index-url https://download.pytorch.org/whl/cu124
 uv pip install --python .venv/bin/python kokoro soundfile fastapi "uvicorn[standard]" \
-    trafilatura readability-lxml lxml pysbd "transformers<5" pytest
+    trafilatura readability-lxml lxml pysbd "transformers<5" kittenml pytest
 ```
 
 If you do not have an NVIDIA GPU, remove the `--index-url …/cu124` part from the
@@ -81,6 +91,11 @@ The first time that you use the /synthesize function, the Kokoro program
 downloads the model. The model is about 300 MB. The program puts the model in
 the Hugging Face cache. The first sentence after a cold start is slow. The other
 sentences come fast.
+
+The first time that you use a Kitten voice, the program downloads the Kitten
+model. The mini model is about 89 MB. The first English sentence also needs the
+`en-core-web-sm` spaCy model. The misaki program gets this model with the uv
+program. This step needs a network connection. Do it once.
 
 ## Run the program
 
