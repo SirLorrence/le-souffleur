@@ -17,6 +17,7 @@ mod arxiv;
 struct AppState {
     client: reqwest::Client,
     tts_url: String,
+    elevenlabs_key: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -56,8 +57,8 @@ struct Provider {
     voices: Vec<ProviderVoice>,
 }
 
-async fn get_providers() -> Json<Vec<Provider>> {
-    Json(vec![Provider {
+async fn get_providers(State(st): State<AppState>) -> Json<Vec<Provider>> {
+    let mut out = vec![Provider {
         id: "kokoro-server",
         label: "Kokoro (local server)",
         available: true,
@@ -70,7 +71,47 @@ async fn get_providers() -> Json<Vec<Provider>> {
                 lang: v.lang.to_string(),
             })
             .collect(),
-    }])
+    }];
+
+    if let Some(key) = &st.elevenlabs_key {
+        out.push(elevenlabs_provider(&st.client, key).await);
+    }
+    Json(out)
+}
+
+async fn elevenlabs_provider(client: &reqwest::Client, key: &str) -> Provider {
+    let mut p = Provider {
+        id: "elevenlabs",
+        label: "ElevenLabs (cloud)",
+        available: false,
+        local: false,
+        voices: vec![],
+    };
+    if let Ok(resp) = client
+        .get("https://api.elevenlabs.io/v1/voices")
+        .header("xi-api-key", key)
+        .send()
+        .await
+    {
+        if resp.status().is_success() {
+            if let Ok(v) = resp.json::<serde_json::Value>().await {
+                if let Some(arr) = v.get("voices").and_then(|x| x.as_array()) {
+                    p.voices = arr
+                        .iter()
+                        .filter_map(|x| {
+                            Some(ProviderVoice {
+                                id: x.get("voice_id")?.as_str()?.to_string(),
+                                name: x.get("name")?.as_str()?.to_string(),
+                                lang: String::new(),
+                            })
+                        })
+                        .collect();
+                    p.available = !p.voices.is_empty();
+                }
+            }
+        }
+    }
+    p
 }
 
 #[derive(Deserialize)]
@@ -155,6 +196,47 @@ async fn post_synthesize(State(st): State<AppState>, Json(body): Json<SynthBody>
     }
 }
 
+#[derive(Deserialize)]
+struct ElevenLabsBody {
+    text: String,
+    voice_id: String,
+}
+
+async fn post_elevenlabs(State(st): State<AppState>, Json(body): Json<ElevenLabsBody>) -> Response {
+    let Some(key) = st.elevenlabs_key.clone() else {
+        return (
+            StatusCode::SERVICE_UNAVAILABLE,
+            Json(json!({ "detail": "ELEVENLABS_API_KEY not set" })),
+        )
+            .into_response();
+    };
+    let model = env::var("ELEVENLABS_MODEL_ID")
+        .unwrap_or_else(|_| "eleven_multilingual_v2".to_string());
+    let url = format!(
+        "https://api.elevenlabs.io/v1/text-to-speech/{}/with-timestamps",
+        body.voice_id
+    );
+    match st
+        .client
+        .post(&url)
+        .header("xi-api-key", key)
+        .json(&json!({ "text": body.text, "model_id": model }))
+        .send()
+        .await
+    {
+        Ok(resp) => {
+            let status = StatusCode::from_u16(resp.status().as_u16()).unwrap_or(StatusCode::BAD_GATEWAY);
+            let bytes = resp.bytes().await.unwrap_or_default();
+            (status, [(header::CONTENT_TYPE, "application/json")], bytes).into_response()
+        }
+        Err(_) => (
+            StatusCode::BAD_GATEWAY,
+            Json(json!({ "detail": "ElevenLabs unreachable" })),
+        )
+            .into_response(),
+    }
+}
+
 #[tokio::main]
 async fn main() {
     let tts_url =
@@ -162,12 +244,16 @@ async fn main() {
     let frontend_dir =
         env::var("SOUFFLEUR_FRONTEND").unwrap_or_else(|_| "../frontend".to_string());
     let port = env::var("SOUFFLEUR_PORT").unwrap_or_else(|_| "8000".to_string());
+    let elevenlabs_key = env::var("ELEVENLABS_API_KEY")
+        .ok()
+        .filter(|k| !k.trim().is_empty());
 
-    let state = AppState { client: reqwest::Client::new(), tts_url };
+    let state = AppState { client: reqwest::Client::new(), tts_url, elevenlabs_key };
 
     let app = Router::new()
         .route("/voices", get(get_voices))
         .route("/tts/providers", get(get_providers))
+        .route("/tts/elevenlabs", post(post_elevenlabs))
         .route("/extract", post(post_extract))
         .route("/synthesize", post(post_synthesize))
         .fallback_service(ServeDir::new(&frontend_dir).append_index_html_on_directories(true))
