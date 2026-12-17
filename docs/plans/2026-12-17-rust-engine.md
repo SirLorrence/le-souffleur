@@ -109,9 +109,9 @@ Do:
 2. Add to `server/Cargo.toml`:
    ```toml
    ort = { version = "2.0.0-rc.15", features = ["download-binaries", "ndarray"] }
-   ndarray = "0.16"
-   zip = "2"
-   npyz = "0.8"
+   ndarray = "0.17"
+   zip = "9"
+   npyz = "0.9"
    hound = "3"
    ```
 3. Add `server/src/bin/spike-kokoro.rs`: read `~/.cache/le-souffleur/kokoro-v1.0.onnx`
