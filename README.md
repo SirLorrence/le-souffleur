@@ -19,12 +19,15 @@ The voice picker shows a group for every engine that you can use. The program
 shows only the groups that are available on your computer.
 
 - **Kokoro**: the Rust server makes the speech with the Kokoro engine, in the
-  same process. This group is available when the server runs.
+  same process. This group is available when the server runs. Synthesis needs
+  the Kokoro model files (see "Download the models"); without them, requests
+  fail with an engine error.
 - **Kitten-TTS 2**: the Rust server makes the speech with the Kitten engine, in
-  the same process. This group is available when the model files are on your
-  computer (see "Download the models"). The program uses the CPU for this
-  engine; it does not use the GPU. The tiny Kitten models are Apache-2.0. The
-  mini model speaks 16 languages, including French.
+  the same process. This group is available when the Kitten model files are on
+  your computer (see "Download the models"). Both engines run on the CPU by
+  default and can use the GPU with the optional CUDA build (see "GPU"). The
+  tiny Kitten models are Apache-2.0. The mini model speaks 16 languages,
+  including French.
 - **System voices**: your operating system makes the speech. This group is
   available in a browser when your system has a speech program. The Rust build
   bundles espeak-ng, so no system speech package is required. Word highlight
@@ -41,11 +44,16 @@ shows only the groups that are available on your computer.
   program does not show the ElevenLabs group.
 - `ELEVENLABS_MODEL_ID`: the ElevenLabs model. Optional. The default is
   `eleven_multilingual_v2`.
-- `SOUFFLEUR_KITTEN_MODEL`: the Kitten model that the program loads. Optional.
-  The default is `KittenML/kitten-tts-2-mini`. The tiny family models are
-  `KittenML/kitten-tts-2-pico`, `KittenML/kitten-tts-2-nano`, and
-  `KittenML/kitten-tts-2-mini`. Download the model files as shown in the next
-  section.
+- `SOUFFLEUR_PORT`: the port the server listens on. Optional. The default is
+  `8000`.
+- `SOUFFLEUR_DEVICE`: `cpu` (the default) or `cuda`. The CUDA option only
+  works with the CUDA build (see "GPU"). With any other value the program
+  logs a warning and uses the CPU.
+- `SOUFFLEUR_FRONTEND`: the directory with the frontend files. Optional. The
+  default is `../frontend`. Mainly useful in development.
+
+The speech models live in `~/.cache/le-souffleur` and their locations are not
+configurable. The server always loads the Kitten `kitten-tts-2-mini` files.
 
 ## Read the selection in any app
 
@@ -68,7 +76,7 @@ The build bundles espeak-ng, so no system speech package is required.
 The default build is CPU-only and works everywhere; no GPU is needed. CPU speed
 is faster than real time.
 
-To enable the CUDA execution provider, install the CUDA 12 runtime and cuDNN 9,
+To enable the CUDA execution provider, install a CUDA toolkit and cuDNN 9,
 then build with the feature and select the device at run time:
 
 ```bash
@@ -103,8 +111,9 @@ for lang in en de es it pt ru hi da fi ja ko nl sv sw tr fr; do
 done
 ```
 
-Without these files the engines do not start; the server stays up and the picker
-hides the engine.
+Without these files the Kitten engine does not start and its voice group does
+not appear. The Kokoro group stays visible, but synthesis fails until the
+Kokoro files are downloaded.
 
 Sizes: kokoro-v1.0.onnx is about 311 MB, voices-v1.0.bin is about 27 MB, and
 the Kitten files are about 90 MB for the graph plus the voices.
