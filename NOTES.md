@@ -27,3 +27,29 @@ missing". The model files were pre-downloaded to /tmp/ko-probe/ and copied to
 errors out with the download URL when a file is missing instead of fetching.
 
 Result: P0 succeeded (see commit feat(server): ort spike — Kokoro graph runs in Rust).
+## P1 — Kokoro engine in Rust
+
+Deviation 1: added `server/build.rs` (not in the plan's file list). espeak-rs-sys
+0.1.9 vendors espeak-ng and configures it with cmake, which auto-detects the
+system `libsonic` (present on this machine via speech-dispatcher/espeak-ng) and
+compiles sonic calls into `wavegen.c` — but the crate never emits
+`cargo:rustc-link-lib=sonic`, so the final binary failed to link with
+`undefined symbol: sonicCreateStream`. (Upstream CI machines presumably lack
+libsonic, where espeak-ng's cmake FetchContent-decodes it as an object library
+and linking works.) `build.rs` links `sonic`/`pcaudio` on unix when those
+system libs exist, matching what cmake detected. This was the ONE honest fix
+attempt for the link failure; it resolved it.
+
+Deviation 2: the plan's fact sheet says the voice table arrays are `[rows, 256]`,
+but every entry in `voices-v1.0.bin` is actually 3-D `[510, 1, 256]`. The
+loader now accepts any shape and flattens trailing axes (rows = axis 0,
+dim = product of the rest), so it is shape-agnostic.
+
+Observation: misaki-rs 0.12's lib name is `misaki_rs` (crate `misaki-rs`),
+and `G2P::new(lang)` is infallible (returns `Self`, not `Result`). The plan's
+API sketch matches otherwise.
+
+Result: P1 verified — /tmp/p1.wav is RIFF WAVE PCM 16-bit mono 24000 Hz,
+6.08 s vs 5.59 s reference (+8.8%, within 15%), peak 0.591 / rms 0.0700
+(reference 0.584 / 0.0742), no clipping; `cargo test` 8 passed; legacy proxy
+(SOUFFLEUR_TTS_LEGACY=1 → :8001 sidecar) still serves /synthesize.

@@ -12,12 +12,18 @@ use serde_json::{json, Value};
 use tower_http::services::ServeDir;
 
 mod arxiv;
+mod tts;
 
 #[derive(Clone)]
 struct AppState {
     client: reqwest::Client,
     tts_url: String,
     elevenlabs_key: Option<String>,
+    /// SOUFFLEUR_TTS_LEGACY=1: /synthesize always proxies to the Python
+    /// sidecar (the A/B reference). Off by default in P1: Rust serves every
+    /// non-`kitten:` voice id itself; `kitten:` ids still go to the sidecar
+    /// until P2.
+    legacy_tts: bool,
 }
 
 #[derive(Serialize)]
@@ -210,6 +216,13 @@ fn default_voice() -> String {
 }
 
 async fn post_synthesize(State(st): State<AppState>, Json(body): Json<SynthBody>) -> Response {
+    // P1: the Rust engine serves every voice id without the `kitten:` prefix.
+    // Kitten ids keep proxying to the sidecar until P2; SOUFFLEUR_TTS_LEGACY=1
+    // forces the sidecar for everything (A/B reference).
+    if !st.legacy_tts && !body.voice_id.starts_with("kitten:") {
+        return rust_synthesize(&body.text, &body.voice_id).await;
+    }
+
     match st
         .client
         .post(format!("{}/synthesize", st.tts_url))
@@ -225,6 +238,39 @@ async fn post_synthesize(State(st): State<AppState>, Json(body): Json<SynthBody>
         Err(_) => (
             StatusCode::BAD_GATEWAY,
             Json(json!({ "detail": "TTS service unavailable" })),
+        )
+            .into_response(),
+    }
+}
+
+/// Run the in-process Kokoro engine on a blocking thread and encode the result
+/// as PCM 16-bit mono WAV.
+async fn rust_synthesize(text: &str, voice_id: &str) -> Response {
+    let text = text.to_string();
+    let voice_id = voice_id.to_string();
+    let result =
+        tokio::task::spawn_blocking(move || tts::synthesize(&text, &voice_id)).await;
+
+    match result {
+        Ok(Ok((samples, sample_rate))) => match tts::wav::encode_pcm16(&samples, sample_rate) {
+            Ok(bytes) => (StatusCode::OK, [(header::CONTENT_TYPE, "audio/wav")], bytes)
+                .into_response(),
+            Err(e) => (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({ "detail": format!("WAV encoding failed: {e}") })),
+            )
+                .into_response(),
+        },
+        Ok(Err(e)) => {
+            let status = match e {
+                tts::TtsError::Engine(_) => StatusCode::BAD_GATEWAY,
+                _ => StatusCode::UNPROCESSABLE_ENTITY,
+            };
+            (status, Json(json!({ "detail": e.to_string() }))).into_response()
+        }
+        Err(e) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({ "detail": format!("TTS task failed: {e}") })),
         )
             .into_response(),
     }
@@ -309,8 +355,11 @@ async fn main() {
     let elevenlabs_key = env::var("ELEVENLABS_API_KEY")
         .ok()
         .filter(|k| !k.trim().is_empty());
+    let legacy_tts = env::var("SOUFFLEUR_TTS_LEGACY")
+        .map(|v| v.trim() == "1")
+        .unwrap_or(false);
 
-    let state = AppState { client: reqwest::Client::new(), tts_url, elevenlabs_key };
+    let state = AppState { client: reqwest::Client::new(), tts_url, elevenlabs_key, legacy_tts };
 
     let app = Router::new()
         .route("/voices", get(get_voices))

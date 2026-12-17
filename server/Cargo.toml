@@ -15,3 +15,4 @@ ndarray = "0.17"
 zip = "9"
 npyz = { version = "0.9", features = ["npz"] }
 hound = "3"
+misaki-rs = { version = "0.12", features = ["espeak"] }
