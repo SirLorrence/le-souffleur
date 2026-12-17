@@ -25,6 +25,26 @@ pub fn ort_env() -> Result<&'static ort::environment::Environment, TtsError> {
     ORT_ENV.get_or_init(init_ort_env).as_ref().map_err(Clone::clone)
 }
 
+/// Execution providers selected by `SOUFFLEUR_DEVICE`. Empty means CPU default.
+pub fn execution_providers() -> Vec<ort::ep::ExecutionProviderDispatch> {
+    let device = match std::env::var("SOUFFLEUR_DEVICE") {
+        Ok(v) => v.trim().to_ascii_lowercase(),
+        Err(_) => return Vec::new(),
+    };
+    match device.as_str() {
+        #[cfg(feature = "cuda")]
+        "cuda" => vec![
+            ort::ep::CUDA::default().build(),
+            ort::ep::CPU::default().build(),
+        ],
+        "cpu" => Vec::new(),
+        other => {
+            eprintln!("souffleur: warning: unknown SOUFFLEUR_DEVICE {other:?}; using CPU");
+            Vec::new()
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 pub enum TtsError {
     /// The voice id is not in the loaded voice table.

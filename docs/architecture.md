@@ -79,6 +79,7 @@ Kitten engine needed no change in the helper program.
 | `SOUFFLEUR_PORT` | `8000` | The port of the Rust server. |
 | `SOUFFLEUR_FRONTEND` | `../frontend` | The directory of the frontend files. |
 | `SOUFFLEUR_KITTEN_MODEL` | `KittenML/kitten-tts-2-mini` | The Kitten model that the server loads. |
+| `SOUFFLEUR_DEVICE` | `cpu` | `cpu` or `cuda`. The CUDA execution provider only exists when the server is built with `--features cuda`; without that build feature every value behaves like `cpu` (an unknown value logs a warning). |
 | `ELEVENLABS_API_KEY` | (none) | Your ElevenLabs key. Without it the program hides the ElevenLabs engine. |
 | `ELEVENLABS_MODEL_ID` | `eleven_multilingual_v2` | The ElevenLabs model. |
 

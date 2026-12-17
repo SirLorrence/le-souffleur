@@ -75,6 +75,10 @@ SOUFFLEUR_KITTEN_MODEL=KittenML/kitten-tts-2-nano ./dev.sh
 Tiny family sizes on disk: pico 14 MB, nano 24 MB, mini 89 MB. All three are
 Apache-2.0.
 
+The Rust server runs on the CPU by default. If you built it with
+`--features cuda`, you can set `SOUFFLEUR_DEVICE=cuda` to use the GPU; see
+README.md.
+
 ## Troubleshooting
 - **hotkey does nothing** → the trigger may already belong to another shortcut.
   On KDE, `Meta+Alt+S` belongs to "Toggle Screen Reader On and Off" by default;

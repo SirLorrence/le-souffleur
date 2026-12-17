@@ -168,3 +168,37 @@ engines") landed mid-run. Neither is part of P3; the P3 commit contains only
   mention the sidecar; they are records of past states and were left as written.
   One comment in `frontend/js/tts/kitten-server.js` also mentions the sidecar;
   the execution rules forbid changes under frontend/, so it stays.
+
+## P5 — GPU as an optional feature (2026-12-17)
+
+- API names that actually exist in ort 2.0.0-rc.15 (the brief's guesses differ):
+  the module is `ort::ep`, not `ort::execution_providers`; the provider type is
+  `ort::ep::CUDA` (not `CUDAExecutionProvider`), and `ort::ep::CPU` is also
+  exported unconditionally. `CUDA::default().build()` yields an
+  `ort::ep::ExecutionProviderDispatch`; `SessionBuilder::with_execution_providers`
+  takes `impl AsRef<[ExecutionProviderDispatch]>`. `cargo tree -e features`
+  confirmed: default build has no `cuda` feature on ort-sys; `--features cuda`
+  adds it and download-binaries fetches libonnxruntime_providers_cuda.so.
+- Type wrinkle: `with_execution_providers` returns `Result<_, Error<SessionBuilder>>`
+  while the old chain used `Result<_, Error<()>>`, so the engine loaders were
+  restructured from one `.and_then()` chain to three `map_err` steps. Behaviour
+  unchanged.
+- Build: default `cargo build --release` OK (CPU-only, verified via cargo tree);
+  `cargo test` 24 passed / 0 failed; `cargo build --release --features cuda` OK.
+- Runtime CUDA verification SKIPPED: nvidia-smi showed 15307/16303 MiB used,
+  ~1 GiB free, below the 4 GiB threshold. The CUDA path must be measured on an
+  idle GPU.
+- Observed anyway (cuda-enabled binary, ~1 GiB free VRAM): with
+  `SOUFFLEUR_DEVICE=cuda` synthesis FAILS with
+  "BFCArena::AllocateRawInternal ... Failed to allocate memory ... 2097152".
+  So the claim "ort falls back to CPU when the CUDA provider fails to
+  initialise" is NOT true here: EP registration fails silently but session
+  creation with the CUDA EP then hard-fails on OOM. README says so explicitly.
+- `SOUFFLEUR_DEVICE=banana` (cuda-enabled binary): warning on stderr
+  (`souffleur: warning: unknown SOUFFLEUR_DEVICE "banana"; using CPU`) and
+  synthesis works on CPU. `SOUFFLEUR_DEVICE` unset on the cuda-enabled binary:
+  CPU synthesis works (valid 24 kHz WAV returned).
+- Housekeeping note: stale `souffleur-server` test instances that were
+  listening on 8000/8001 (left over from an earlier session) were terminated
+  by the P5 cleanup `pkill -f souffleur-server`. ollama (port 11434) and
+  llama-server (port 42689) processes were checked and are untouched.

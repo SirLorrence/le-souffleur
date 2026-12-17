@@ -63,6 +63,26 @@ application. See [docs/DAEMON.md](docs/DAEMON.md).
 
 The build bundles espeak-ng, so no system speech package is required.
 
+### GPU (optional)
+
+The default build is CPU-only and works everywhere; no GPU is needed. CPU speed
+is faster than real time.
+
+To enable the CUDA execution provider, install the CUDA 12 runtime and cuDNN 9,
+then build with the feature and select the device at run time:
+
+```bash
+cargo build --release --features cuda
+SOUFFLEUR_DEVICE=cuda ./dev.sh
+```
+
+`SOUFFLEUR_DEVICE` accepts `cpu` (the default, also used when the variable is
+unset) or `cuda`; any other value logs a warning and uses the CPU. On a shared
+gpu the CUDA provider may fail to initialise when free VRAM is too small; the
+synthesis request then fails with an engine error rather than silently falling
+back, so unset `SOUFFLEUR_DEVICE` (or set it to `cpu`) to go back to CPU. No
+speedups are measured yet; do not assume any.
+
 ## Download the models
 
 The Kokoro engine needs the ONNX model files. The Kitten engine needs the Kitten

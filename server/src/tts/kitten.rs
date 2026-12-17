@@ -176,8 +176,16 @@ fn load_engine() -> Result<Engine, TtsError> {
             .map_err(|e| TtsError::Engine(format!("vocab.json: {e}")))?;
 
     let env = super::ort_env()?;
-    let session = ort::session::Session::builder(&env)
-        .and_then(|mut b| b.commit_from_file(&onnx_path))
+    let providers = super::execution_providers();
+    let mut builder =
+        ort::session::Session::builder(&env).map_err(|e| TtsError::Engine(e.to_string()))?;
+    if !providers.is_empty() {
+        builder = builder
+            .with_execution_providers(providers)
+            .map_err(|e| TtsError::Engine(e.to_string()))?;
+    }
+    let session = builder
+        .commit_from_file(&onnx_path)
         .map_err(|e| TtsError::Engine(e.to_string()))?;
 
     Ok(Engine {
