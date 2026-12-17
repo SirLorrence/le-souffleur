@@ -72,3 +72,7 @@ cd backend && .venv/bin/pytest -m integration   # real Kokoro synthesis
 cd server && cargo test                          # rust
 node --test 'frontend/test/**/*.test.js'         # frontend pure logic
 ```
+
+## License
+
+MIT — see [LICENSE](LICENSE).
