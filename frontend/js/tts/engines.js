@@ -1,6 +1,7 @@
 // tts/engines.js — engine registry + voice-picker helpers.
 import { WebSpeechEngine } from "./webspeech.js";
 import { KokoroServerEngine } from "./kokoro-server.js";
+import { KittenServerEngine } from "./kitten-server.js";
 import { ElevenLabsEngine } from "./elevenlabs.js";
 import { fetchProviders } from "../api.js";
 
@@ -13,6 +14,9 @@ export async function buildEngines() {
 
   const kokoro = providers.find((p) => p.id === "kokoro-server");
   if (kokoro && kokoro.available) engines.push(new KokoroServerEngine(kokoro.voices));
+
+  const kitten = providers.find((p) => p.id === "kitten");
+  if (kitten && kitten.available) engines.push(new KittenServerEngine(kitten.voices));
 
   if (WebSpeechEngine.isSupported()) engines.push(new WebSpeechEngine());
 
