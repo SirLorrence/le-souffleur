@@ -76,7 +76,41 @@ async fn get_providers(State(st): State<AppState>) -> Json<Vec<Provider>> {
     if let Some(key) = &st.elevenlabs_key {
         out.push(elevenlabs_provider(&st.client, key).await);
     }
+    out.push(kitten_provider(&st.client, &st.tts_url).await);
     Json(out)
+}
+
+/// Live-probe the sidecar for Kitten-TTS voices: the voice list is data from the
+/// loaded model (118 entries for mini), so Rust cannot hardcode it. Probe failure
+/// (sidecar down, model unavailable) simply means the engine is absent.
+async fn kitten_provider(client: &reqwest::Client, tts_url: &str) -> Provider {
+    let mut p = Provider {
+        id: "kitten",
+        label: "Kitten-TTS 2 (local)",
+        available: false,
+        local: true,
+        voices: vec![],
+    };
+    if let Ok(resp) = client.get(format!("{}/kitten/voices", tts_url)).send().await {
+        if resp.status().is_success() {
+            if let Ok(v) = resp.json::<serde_json::Value>().await {
+                if let Some(arr) = v.as_array() {
+                    p.voices = arr
+                        .iter()
+                        .filter_map(|x| {
+                            Some(ProviderVoice {
+                                id: x.get("id")?.as_str()?.to_string(),
+                                name: x.get("name")?.as_str()?.to_string(),
+                                lang: x.get("lang")?.as_str()?.to_string(),
+                            })
+                        })
+                        .collect();
+                    p.available = !p.voices.is_empty();
+                }
+            }
+        }
+    }
+    p
 }
 
 async fn elevenlabs_provider(client: &reqwest::Client, key: &str) -> Provider {
