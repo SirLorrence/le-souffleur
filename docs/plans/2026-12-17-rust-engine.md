@@ -141,10 +141,21 @@ Do:
 2. `tts/mod.rs` exposes `synthesize(text: &str, voice_id: &str) -> Result<(Vec<f32>, u32), TtsError>`
    and dispatches on the `kitten:` prefix later (P2 adds that arm).
 3. `kokoro.rs`: load the model once with `std::sync::OnceLock`; keep the voice
-   table in memory; G2P with `misaki-rs` (add `misaki-rs = { version = "0.12",
-   features = ["espeak"] }`); map phonemes through `server/assets/kokoro_vocab.json`
-   (drop unknown); split into chunks of at most 510 phonemes; run each chunk;
-   concatenate.
+   table in memory; G2P with `misaki-rs` (add
+   `misaki-rs = { version = "0.12", features = ["espeak"] }`); map phonemes through
+   `server/assets/kokoro_vocab.json` (drop unknown); split into chunks of at most
+   510 phonemes; run each chunk; concatenate.
+
+   misaki-rs API (exact):
+   ```rust
+   use misaki_rs::{G2P, Language};
+   let g2p = G2P::new(Language::EnglishUS);   // or EnglishGB for bm_george
+   let (phonemes, _tokens) = g2p.g2p("Hello, world!")?;   // -> String
+   ```
+   It embeds the lexicons, so no model download. It is English only (US + GB),
+   which matches the 4 Kokoro voices: `af_` and `am_` are US, `bm_` is GB.
+   Style row for a chunk: `min(token_len, rows) - 1` of the voice table.
+   Graph token sequence: `[0] + ids + [0]`.
 4. Route `POST /synthesize` in `server/src/main.rs` to `tts::synthesize` for any
    voice id that has no `kitten:` prefix. Keep the current proxy to the sidecar
    behind `SOUFFLEUR_TTS_LEGACY=1` for the A/B.
