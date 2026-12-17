@@ -16,6 +16,16 @@ export async function buildEngines() {
 
   if (WebSpeechEngine.isSupported()) engines.push(new WebSpeechEngine());
 
+  // Web-only: extension side panel cannot import from a CDN (MV3 CSP).
+  if ((location.protocol === "http:" || location.protocol === "https:") && navigator.gpu) {
+    try {
+      const { KokoroBrowserEngine } = await import("./kokoro-browser.js");
+      engines.push(new KokoroBrowserEngine());
+    } catch (err) {
+      console.warn("kokoro-browser unavailable", err);
+    }
+  }
+
   const eleven = providers.find((p) => p.id === "elevenlabs");
   if (eleven && eleven.available) engines.push(new ElevenLabsEngine(eleven.voices));
 
