@@ -76,8 +76,9 @@ The build bundles espeak-ng, so no system speech package is required.
 The default build is CPU-only and works everywhere; no GPU is needed. CPU speed
 is faster than real time.
 
-To enable the CUDA execution provider, install a CUDA toolkit and cuDNN 9,
-then build with the feature and select the device at run time:
+To enable the CUDA execution provider, install a CUDA toolkit and cuDNN 9
+(Arch and CachyOS: `pacman -S cudnn`), then build with the feature and select
+the device at run time:
 
 ```bash
 cargo build --release --features cuda
@@ -85,12 +86,15 @@ SOUFFLEUR_DEVICE=cuda ./dev.sh
 ```
 
 Two failure modes are known. If cuDNN 9 is missing, every synthesis fails with a
-`libcudnn.so` error; the fix is `pacman -S cudnn` (Debian: `libcudnn9`), not a
-code change. If free VRAM is too small, the CUDA provider fails to allocate; the
-request fails with an engine error rather than silently falling back. In both
-cases the server keeps running; unset `SOUFFLEUR_DEVICE` (or set it to `cpu`) to
-go back to CPU. This machine has CUDA 13.5 and no cuDNN, so the CUDA path is
-untested end to end. No speedups are measured; do not assume any.
+`libcudnn.so` error; the fix is installing cuDNN, not a code change. If free
+VRAM is too small, the CUDA provider fails to allocate; the request fails with
+an engine error rather than silently falling back. In both cases the server
+keeps running; unset `SOUFFLEUR_DEVICE` (or set it to `cpu`) to go back to CPU.
+
+Verified end to end on an RTX 5080 with CUDA 13 and cuDNN 9: both engines
+synthesize through the CUDA provider. The GPU path is the same speed as the
+CPU path within noise on this machine (both are far faster than real time); the
+only win is offloading work from the CPU. Do not assume a latency improvement.
 
 ## Download the models
 
