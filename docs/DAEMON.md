@@ -55,6 +55,9 @@ Tiny family sizes on disk: pico 14 MB, nano 24 MB, mini 89 MB. All three are
 Apache-2.0.
 
 ## Troubleshooting
+- **hotkey does nothing** → the trigger may already belong to another shortcut.
+  KDE binds `Meta+Alt+S` to "Toggle Screen Reader On and Off" by default; clear
+  that binding first (search "screen reader" in the shortcut list).
 - **"nothing selected"** → `wl-clipboard` missing, or the app doesn't expose the primary
   selection. Try `wl-paste --primary --no-newline --type text` in a terminal.
 - **"server unreachable"** → `./dev.sh` isn't running.
