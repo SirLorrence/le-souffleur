@@ -40,6 +40,39 @@ async fn get_voices() -> Json<Vec<Voice>> {
     Json(voices())
 }
 
+#[derive(Serialize)]
+struct ProviderVoice {
+    id: String,
+    name: String,
+    lang: String,
+}
+
+#[derive(Serialize)]
+struct Provider {
+    id: &'static str,
+    label: &'static str,
+    available: bool,
+    local: bool,
+    voices: Vec<ProviderVoice>,
+}
+
+async fn get_providers() -> Json<Vec<Provider>> {
+    Json(vec![Provider {
+        id: "kokoro-server",
+        label: "Kokoro (local server)",
+        available: true,
+        local: true,
+        voices: voices()
+            .iter()
+            .map(|v| ProviderVoice {
+                id: v.id.to_string(),
+                name: v.name.to_string(),
+                lang: v.lang.to_string(),
+            })
+            .collect(),
+    }])
+}
+
 #[derive(Deserialize)]
 struct ExtractBody {
     url: Option<String>,
@@ -134,6 +167,7 @@ async fn main() {
 
     let app = Router::new()
         .route("/voices", get(get_voices))
+        .route("/tts/providers", get(get_providers))
         .route("/extract", post(post_extract))
         .route("/synthesize", post(post_synthesize))
         .fallback_service(ServeDir::new(&frontend_dir).append_index_html_on_directories(true))
