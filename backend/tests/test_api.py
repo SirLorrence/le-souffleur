@@ -65,3 +65,22 @@ def test_synthesize_endpoint_returns_wav(monkeypatch):
     with wave.open(io.BytesIO(resp.content)) as w:
         assert w.getframerate() == 24000
         assert w.getnframes() == 12000
+
+
+def test_synthesize_text_splits_and_concatenates(monkeypatch):
+    import numpy as np
+
+    calls = []
+
+    def fake(text, voice_id):
+        calls.append(text)
+        return (np.zeros(2400, dtype=np.float32), 24000)
+
+    monkeypatch.setattr("app.tts.synthesize", fake)
+    resp = client.post("/synthesize_text", json={"text": "One. Two.", "voice_id": "af_heart"})
+    assert resp.status_code == 200
+    assert resp.headers["content-type"] == "audio/wav"
+    assert calls == ["One.", "Two."]
+    with wave.open(io.BytesIO(resp.content)) as w:
+        assert w.getframerate() == 24000
+        assert w.getnframes() == 2400 + 4800 + 2400 + 4800   # two sentences + 0.2 s gaps
