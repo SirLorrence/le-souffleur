@@ -5,7 +5,7 @@ copied, the clipboard is untouched), POSTs it to the local server, and plays the
 audio through PipeWire. Press the hotkey again while it speaks: playback stops.
 
 ## Requirements
-- KDE Plasma 6 on Wayland (CachyOS default)
+- COSMIC or KDE Plasma on Wayland
 - `wl-clipboard` → `sudo pacman -S wl-clipboard`
 - PipeWire → `pw-play` (package `pipewire-audio` on Arch)
 - the le souffleur server running (`./dev.sh`)
@@ -15,6 +15,27 @@ audio through PipeWire. Press the hotkey again while it speaks: playback stops.
 cd server && cargo build --release --bin souffleur-speak
 mkdir -p ~/.local/bin
 cp target/release/souffleur-speak ~/.local/bin/
+```
+
+## COSMIC hotkey
+Settings → Keyboard → Custom Shortcuts → **Add a shortcut**:
+
+| Field | Value |
+|---|---|
+| Shortcut | `Super+Alt+S` (shown as `Meta+Alt+S`) |
+| Command | `souffleur-speak` |
+
+COSMIC stores custom shortcuts in
+`~/.config/cosmic/com.system76.CosmicSettings.Shortcuts/v1/custom`:
+
+```
+(
+    modifiers: [
+        Super,
+        Alt,
+    ],
+    key: "s",
+): Spawn("souffleur-speak"),
 ```
 
 ## KDE Plasma 6 hotkey
@@ -56,8 +77,9 @@ Apache-2.0.
 
 ## Troubleshooting
 - **hotkey does nothing** → the trigger may already belong to another shortcut.
-  KDE binds `Meta+Alt+S` to "Toggle Screen Reader On and Off" by default; clear
-  that binding first (search "screen reader" in the shortcut list).
+  On KDE, `Meta+Alt+S` belongs to "Toggle Screen Reader On and Off" by default;
+  clear that binding first (search "screen reader" in the shortcut list). COSMIC
+  has no such conflict.
 - **"nothing selected"** → `wl-clipboard` missing, or the app doesn't expose the primary
   selection. Try `wl-paste --primary --no-newline --type text` in a terminal.
 - **"server unreachable"** → `./dev.sh` isn't running.
