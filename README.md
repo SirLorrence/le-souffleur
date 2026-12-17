@@ -1,28 +1,39 @@
 # le souffleur
 
-Local-first reader: point it at a URL or paste text, and it reads the content
-aloud with synced sentence + word follow-along highlighting. Built for getting
-through long papers. Single session — no accounts, no cloud.
+le souffleur is a reader that works only on your computer. You give it a URL or
+text. The program reads the text to you. The program highlights the sentence and
+the word that the program reads now. Use le souffleur for long papers. One
+session only. The program has no accounts and no cloud service.
 
-Architecture: a Rust (axum) server on :8000 serves the frontend and proxies to a
-Python sidecar on :8001 that does extraction (trafilatura/pysbd) and Kokoro TTS.
+## How the program works
 
-## Prerequisites
+The Rust server runs on port 8000. The Rust server shows the frontend files. The
+Rust server sends your request to the Python program on port 8001. The Python
+program extracts the text from the web page. The Python program uses trafilatura
+and pysbd for this work. The Python program makes the speech with the Kokoro TTS
+program.
 
-- [uv](https://docs.astral.sh/uv/) (manages the Python 3.12 venv; can fetch 3.12 itself)
-- A Rust toolchain ([rustup](https://rustup.rs))
-- `espeak-ng` (Kokoro's phonemizer backend) — `sudo apt install espeak-ng`
-- Node.js (only for the frontend unit tests)
-- An NVIDIA GPU is **optional** — CPU works (still faster than real-time)
+## What you must install
 
-## Setup (one time)
+- [uv](https://docs.astral.sh/uv/): this program makes the Python 3.12 virtual
+  environment. uv can install Python 3.12 itself.
+- A Rust toolchain ([rustup](https://rustup.rs)).
+- espeak-ng: the Kokoro program uses this program to make speech.
+- Node.js: you need Node.js only for the frontend tests.
+- An NVIDIA GPU: this part is optional. The program works on a CPU. CPU speed is
+  faster than real time.
+
+## Set up the Python program
+
+The Python program must use Python 3.12. A system Python that is newer than 3.12
+can lack the PyTorch and Kokoro wheels. The uv program makes the Python 3.12
+virtual environment.
 
 ```bash
 sudo apt install espeak-ng
 ```
 
-Python sidecar (dedicated 3.12 venv — a system Python newer than 3.12 may lack
-PyTorch/Kokoro wheels; `uv` pins 3.12):
+Do these steps in order:
 
 ```bash
 cd backend
@@ -32,47 +43,80 @@ uv pip install --python .venv/bin/python kokoro soundfile fastapi "uvicorn[stand
     trafilatura readability-lxml lxml pysbd "transformers<5" pytest
 ```
 
-**No NVIDIA GPU?** Drop the `--index-url …/cu124` flag on the torch line to get the
-CPU build. `transformers<5` is required: transformers 5.x needs torch 2.7+ symbols
-and breaks Kokoro's import on torch 2.6.
+If you do not have an NVIDIA GPU, remove the `--index-url …/cu124` part from the
+torch line. The program then uses the CPU build of PyTorch.
 
-Rust server needs a stable toolchain (`rustup`).
+You must install a transformers version that is lower than 5. transformers
+version 5 needs symbols from torch 2.7 or newer. If you use transformers 5 with
+torch 2.6, the Kokoro program does not start.
 
-On first `/synthesize`, Kokoro downloads its model (~300 MB) to the Hugging Face
-cache; the first sentence after a cold start is slow, the rest are fast.
+The first time that you use the /synthesize function, the Kokoro program
+downloads the model. The model is about 300 MB. The program puts the model in
+the Hugging Face cache. The first sentence after a cold start is slow. The other
+sentences come fast.
 
-## Run
+## Run the program
 
 ```bash
 ./dev.sh        # starts the Python sidecar (:8001) and the Rust server (:8000)
 ```
 
-Open http://localhost:8000
+The command starts the Python program on port 8001 and the Rust server on port
+8000.
 
-## Chrome extension (read any page, no pasting)
+Open this address in your browser: http://localhost:8000
 
-A Manifest-V3 side-panel reader that reads the page you're on. It talks to the
-local app, so `./dev.sh` must be running.
+## The Chrome extension
+
+The extension is a Manifest-V3 side panel. The extension reads the page that you
+are looking at. You do not paste text into the program. The extension talks to
+the local program. You must run `./dev.sh` before you use the extension.
+
+Copy the frontend files to the extension directory:
 
 ```bash
 extension/build.sh     # copy the shared reader modules into extension/lib/
 ```
 
-Then in Chrome: `chrome://extensions` → enable **Developer mode** → **Load
-unpacked** → select the `extension/` folder. Click the toolbar icon on any page
-to open the side panel, then **▶ Read this page**.
+Do these steps in Chrome:
 
-Re-run `extension/build.sh` whenever the frontend JS changes.
+1. Open `chrome://extensions`.
+2. Make Developer mode active.
+3. Select "Load unpacked".
+4. Select the `extension/` directory.
+5. Select the le souffleur icon on the toolbar of a web page. The side panel
+   opens.
+6. Select "▶ Read this page".
 
-## Test
+If you change a frontend JavaScript file, run `extension/build.sh` again.
+
+## Tests
+
+Do not run the tests with real Kokoro synthesis:
 
 ```bash
 cd backend && .venv/bin/pytest                  # python (skips integration)
+```
+
+Run the tests with real Kokoro synthesis. This test is slow. This test downloads
+the model:
+
+```bash
 cd backend && .venv/bin/pytest -m integration   # real Kokoro synthesis
+```
+
+Run the Rust tests:
+
+```bash
 cd server && cargo test                          # rust
+```
+
+Run the frontend tests:
+
+```bash
 node --test 'frontend/test/**/*.test.js'         # frontend pure logic
 ```
 
 ## License
 
-MIT — see [LICENSE](LICENSE).
+The license is MIT. Read the [LICENSE](LICENSE) file.
