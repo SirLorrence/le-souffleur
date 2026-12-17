@@ -104,3 +104,36 @@ feature), so the Rust engine must use espeak for `ja`. No `voices_ja.npz` is in
 the local cache, so no P2 parity check was possible; re-check when ja voice
 files are downloaded. (`zh` is not a Kitten language at all, so the Python
 frontend's zh/misaki path has no Kitten counterpart.)
+
+## P3 — extraction in Rust (dom_smoothie + sentencex), commit 47e2c2a
+
+P3 replaced the Python sidecar's page extraction with in-process Rust. New
+files `server/src/extract.rs` + `server/src/segment.rs`; `/extract` now routes
+in-process (text → html → url precedence; `url` still uses `arxiv::fetch_html`;
+`SOUFFLEUR_TTS_LEGACY=1` still proxies to the sidecar). `cargo test` 24 passed.
+Wikipedia A/B: same title, matching substantive section titles; Rust output is
+cleaner than the trafilatura baseline (which leaked raw `|---|` table syntax as
+segments). Segment counts differ (Rust 1870 vs Python 464) — expected, since
+dom_smoothie + sentencex segment finer than trafilatura + pysbd.
+
+Deviation 1 (added `clean_markdown`, not in the port spec): dom_smoothie's
+`TextMode::Markdown` keeps inline images, links and HTML entities, while the
+Python path's trafilatura markdown kept none of them. The reader speaks every
+segment aloud, so un-cleaned output would vocalise raw URLs. `extract.rs`
+therefore post-processes the markdown before segmentation: strip `![alt](url)`
+images, unwrap `[text](url)` links to their text, and decode the basic HTML
+entities. Only the escaped-bracket citation text (`\[1\]`) survives, and that
+matches the trafilatura baseline (which also left `\[1\]`). This is an addition
+beyond "port the Python logic exactly", logged per execution rule 4.
+
+Fact correction 1 (dependency API): the P3 brief said `article.title` is a
+`StrTendril`; dom_smoothie 0.20.0 actually exposes `Article.title: String` and
+`Article.text_content: StrTendril`. Used the real API (`.to_string()` on the
+tendril). No behavioural impact.
+
+Observation (concurrent work, not committed here): the working tree carries an
+uncommitted loudness-normalisation change in `server/src/tts/mod.rs`
+(`normalize_loudness`, TARGET_RMS) made by a concurrent process during the P3
+run, and a separate commit `cec7877` ("share one ORT environment between
+engines") landed mid-run. Neither is part of P3; the P3 commit contains only
+`Cargo.toml`, `Cargo.lock`, `main.rs`, `extract.rs`, `segment.rs`.
