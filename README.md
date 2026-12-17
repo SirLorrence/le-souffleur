@@ -13,6 +13,33 @@ program extracts the text from the web page. The Python program uses trafilatura
 and pysbd for this work. The Python program makes the speech with the Kokoro TTS
 program.
 
+## Engines
+
+The voice picker shows a group for every engine that you can use. The program
+shows only the groups that are available on your computer.
+
+- **Kokoro (local server)**: the Python program makes the speech on your
+  computer. This group is available when the server runs.
+- **System voices**: your operating system makes the speech. This group is
+  always available in a browser. Word highlight follows the system speech.
+- **Kokoro (in browser)**: the browser makes the speech with WebGPU. This group
+  is available in Chrome or Chromium when WebGPU works.
+- **ElevenLabs (cloud)**: a cloud service makes the speech. The program shows
+  this group only when you set the `ELEVENLABS_API_KEY` environment variable.
+  The key stays on the server. The key never reaches the browser.
+
+## Environment variables
+
+- `ELEVENLABS_API_KEY`: your ElevenLabs key. Optional. Without this variable the
+  program does not show the ElevenLabs group.
+- `ELEVENLABS_MODEL_ID`: the ElevenLabs model. Optional. The default is
+  `eleven_multilingual_v2`.
+
+## Read the selection in any app
+
+The `souffleur-speak` program reads the text that you highlight in any
+application. See [docs/DAEMON.md](docs/DAEMON.md).
+
 ## What you must install
 
 - [uv](https://docs.astral.sh/uv/): this program makes the Python 3.12 virtual
@@ -88,7 +115,9 @@ Do these steps in Chrome:
    opens.
 6. Select "▶ Read this page".
 
-If you change a frontend JavaScript file, run `extension/build.sh` again.
+If you change a frontend JavaScript file, run `extension/build.sh` again. The
+extension cannot load the in-browser Kokoro engine. The extension Manifest-V3
+content security policy blocks remote imports.
 
 ## Tests
 
