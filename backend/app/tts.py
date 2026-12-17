@@ -25,7 +25,11 @@ def _get_pipeline(lang_code: str):
     if lang_code not in _pipelines:
         from kokoro import KPipeline
 
-        _pipelines[lang_code] = KPipeline(lang_code=lang_code)
+        try:
+            _pipelines[lang_code] = KPipeline(lang_code=lang_code)
+        except RuntimeError:
+            # GPU busy (CUDA OOM) or unavailable — fall back to CPU.
+            _pipelines[lang_code] = KPipeline(lang_code=lang_code, device="cpu")
     return _pipelines[lang_code]
 
 
