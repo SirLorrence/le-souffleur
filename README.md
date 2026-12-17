@@ -12,7 +12,8 @@ Rust server sends your request to the Python program on port 8001. The Python
 program extracts the text from the web page. The Python program uses trafilatura
 and pysbd for this work. The Python program makes the speech with the Kokoro TTS
 program or the Kitten TTS program. The voice you select makes the program choose
-the engine.
+the engine. Read [docs/architecture.md](docs/architecture.md) for the full
+architecture.
 
 ## Engines
 
@@ -168,6 +169,17 @@ Run the frontend tests:
 ```bash
 node --test 'frontend/test/**/*.test.js'         # frontend pure logic
 ```
+
+## Credits
+
+- [Kokoro](https://github.com/hexgrad/kokoro): hexgrad makes this TTS program.
+  The license is Apache-2.0. The model is
+  [Kokoro-82M](https://huggingface.co/hexgrad/Kokoro-82M).
+- [Kitten-TTS 2](https://github.com/KittenML/KittenTTS): KittenML makes this
+  TTS program. The tiny models use the Apache-2.0 license. The model pages are
+  on [Hugging Face](https://huggingface.co/KittenML).
+- [espeak-ng](https://github.com/espeak-ng/espeak-ng): the system speech program
+  uses this program. The license is GPL-3.0.
 
 ## License
 
