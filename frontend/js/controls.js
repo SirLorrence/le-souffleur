@@ -30,8 +30,5 @@ export function wireControls({ player, els, onVoiceChange }) {
     else if (e.code === "ArrowLeft") { e.preventDefault(); player.prev(); setPlayIcon(); }
   });
 
-  player.audio.addEventListener("play", setPlayIcon);
-  player.audio.addEventListener("pause", setPlayIcon);
-
   return { setPlayIcon };
 }
