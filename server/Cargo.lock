@@ -2123,6 +2123,7 @@ name = "souffleur-server"
 version = "0.1.0"
 dependencies = [
  "axum",
+ "espeak-rs",
  "hound",
  "misaki-rs",
  "ndarray",
