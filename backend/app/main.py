@@ -2,11 +2,28 @@ from fastapi import FastAPI, HTTPException, Response
 import numpy as np
 
 from . import extract as extract_mod
+from . import kitten
 from . import tts
 from .models import ExtractRequest, SynthRequest
 from .segment import split_sentences
 
 app = FastAPI(title="le souffleur (sidecar)")
+
+# Voice-id prefix routing: "kitten:<key>-<lang>" selects Kitten-TTS 2, anything
+# else keeps the Kokoro path. This is why the Rust routes and the daemon need
+# no synthesis changes — the voice_id passes through verbatim.
+KITTEN_PREFIX = "kitten:"
+
+
+def _dispatch_synthesis(text: str, voice_id: str):
+    """Returns (float32 mono samples, sample_rate) for either engine."""
+    if voice_id.startswith(KITTEN_PREFIX):
+        key = voice_id[len(KITTEN_PREFIX):]
+        try:
+            return kitten.synthesize(text, key)
+        except kitten.UnknownVoice as exc:
+            raise HTTPException(status_code=422, detail=str(exc))
+    return tts.synthesize(text, voice_id)
 
 
 @app.post("/extract")
@@ -17,15 +34,29 @@ def post_extract(req: ExtractRequest) -> dict:
         raise HTTPException(status_code=422, detail=str(exc))
 
 
+@app.get("/kitten/voices")
+def get_kitten_voices() -> list[dict]:
+    try:
+        return kitten.list_voices()
+    except Exception as exc:  # model download failed, bad SOUFFLEUR_KITTEN_MODEL, ...
+        raise HTTPException(status_code=503, detail=f"Kitten model unavailable: {exc}")
+
+
 @app.post("/synthesize")
 def post_synthesize(req: SynthRequest) -> Response:
-    samples, sample_rate = tts.synthesize(req.text, req.voice_id)
+    samples, sample_rate = _dispatch_synthesis(req.text, req.voice_id)
     return Response(content=tts.to_wav_bytes(samples, sample_rate), media_type="audio/wav")
 
 
 @app.post("/synthesize_text")
 def post_synthesize_text(req: SynthRequest) -> Response:
-    """Whole-text synthesis for the desktop daemon: split, synth each, concat one WAV."""
+    """Whole-text synthesis for the desktop daemon: one WAV out."""
+    if req.voice_id.startswith(KITTEN_PREFIX):
+        # Kitten chunks long text internally; no sentence loop, no gap padding.
+        if not req.text.strip():
+            raise HTTPException(status_code=422, detail="Nothing to speak")
+        samples, sr = _dispatch_synthesis(req.text, req.voice_id)
+        return Response(content=tts.to_wav_bytes(samples, sr), media_type="audio/wav")
     chunks: list[np.ndarray] = []
     sr = tts.SAMPLE_RATE
     for sentence in split_sentences(req.text):
