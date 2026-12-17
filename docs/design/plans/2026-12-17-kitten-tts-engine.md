@@ -15,8 +15,11 @@ the daemon binary.
 
 - Distribution is `kittenml` (PyPI), not `kitten-tts`. Version installed: 0.9.9.
 - Tiny family (class `KittenTTS2Tiny`, config type `KITTEN2_TINY`), all Apache-2.0:
-  - **mini** — 89 MB on disk, 11 en voices + 16 languages incl. 8 fr (camille, chloe,
-    manon, louis, antoine, julien, mathis, etienne), warm 4.8x realtime on CPU. **Default.**
+  - **mini** — 89 MB on disk, 118 voice entries across 16 languages (11 en, 8 fr:
+    camille, chloe, manon, louis, antoine, julien, mathis, etienne), warm 4.8x
+    realtime on CPU. **Default.** NOTE: 9 voice keys (eleanor, martha, serena, iris,
+    grace, edith, diana, otis, vincent) repeat across en/de/es/it/pt/ru — the key
+    alone is NOT an identity, so voice ids are "<key>-<language>" (e.g. eleanor-en).
   - nano — 24 MB, 10 en voices, warm 11.4x. pico — 14 MB, 4 en voices, warm 14.1x.
 - `KittenTTS(model, backend="onnx")` dispatches on config; tiny models load in ~0.2 s.
   `generate(text, voice=None, language=None, speed=1.0)` → float32 numpy @ 24 kHz.
@@ -36,10 +39,10 @@ the daemon binary.
 2. **Model is config, not code**: env `SOUFFLEUR_KITTEN_MODEL`, default
    `KittenML/kitten-tts-2-mini`. Switching to nano/pico is a one-env-var change; the
    voice picker adapts because voices are data-driven from the loaded model.
-3. **Prefix routing**: a voice_id of the form `kitten:<key>` selects the Kitten engine
+3. **Prefix routing**: a voice_id of the form `kitten:<key>-<lang>` selects the Kitten engine
    in the sidecar (`/synthesize` and `/synthesize_text`). Kokoro voice ids are untouched.
    This means: no new Rust synthesis routes, no `souffleur-speak` changes — the daemon
-   gets Kitten voices for free via `--voice kitten:eleanor`.
+   gets Kitten voices for free via `--voice kitten:eleanor-en`.
 4. **Frontend**: new `KittenServerEngine` (mirror of `kokoro-server.js`, id `kitten`)
    that sends `"kitten:" + voiceId` through the existing `synthesizeUrl`. Provider id
    `kitten` comes from Rust probing `GET /kitten/voices` on the sidecar (live, like
@@ -108,7 +111,7 @@ the daemon binary.
   Verify: `cd server && cargo test` → green; `cargo build --release`; start stack
   (`nohup ./dev.sh >/tmp/devsh.log 2>&1 &`); `curl -s localhost:8000/tts/providers`
   shows the kitten provider with voices; `curl -s -X POST localhost:8000/synthesize
-  -H 'content-type: application/json' -d '{"text":"Hi.","voice_id":"kitten:eleanor"}'
+  -H 'content-type: application/json' -d '{"text":"Hi.","voice_id":"kitten:eleanor-en"}'
   --output /tmp/k.wav` → RIFF WAVE. Commit: `feat(server): advertise kitten provider`
 
 ## Phase 3 — frontend engine
@@ -126,7 +129,7 @@ the daemon binary.
 ## Phase 4 — daemon, docs, checkpoint
 
 - T4.1 — daemon E2E, expect NO code change (prefix routing does the work):
-  `printf 'Bonjour, ceci est un test.' | wl-copy`; `souffleur-speak --voice kitten:eleanor`
+  `printf 'Bonjour, ceci est un test.' | wl-copy`; `souffleur-speak --voice kitten:eleanor-en`
   → speaks; second press → stops; empty selection → exit 1.
   **[HUMAN]** confirm audible. Edit `docs/DAEMON.md`: document `--voice kitten:<key>`
   and the env override. Verify: daemon flow above. Commit: `docs: kitten voices for daemon`
