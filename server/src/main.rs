@@ -237,6 +237,34 @@ async fn post_elevenlabs(State(st): State<AppState>, Json(body): Json<ElevenLabs
     }
 }
 
+#[derive(Deserialize)]
+struct SpeakBody {
+    text: String,
+    #[serde(default = "default_voice")]
+    voice_id: String,
+}
+
+async fn post_speak(State(st): State<AppState>, Json(body): Json<SpeakBody>) -> Response {
+    match st
+        .client
+        .post(format!("{}/synthesize_text", st.tts_url))
+        .json(&json!({ "text": body.text, "voice_id": body.voice_id }))
+        .send()
+        .await
+    {
+        Ok(resp) => {
+            let status = StatusCode::from_u16(resp.status().as_u16()).unwrap_or(StatusCode::BAD_GATEWAY);
+            let bytes = resp.bytes().await.unwrap_or_default();
+            (status, [(header::CONTENT_TYPE, "audio/wav")], bytes).into_response()
+        }
+        Err(_) => (
+            StatusCode::BAD_GATEWAY,
+            Json(json!({ "detail": "TTS service unavailable" })),
+        )
+            .into_response(),
+    }
+}
+
 #[tokio::main]
 async fn main() {
     let tts_url =
@@ -256,6 +284,7 @@ async fn main() {
         .route("/tts/elevenlabs", post(post_elevenlabs))
         .route("/extract", post(post_extract))
         .route("/synthesize", post(post_synthesize))
+        .route("/speak", post(post_speak))
         .fallback_service(ServeDir::new(&frontend_dir).append_index_html_on_directories(true))
         .with_state(state);
 
