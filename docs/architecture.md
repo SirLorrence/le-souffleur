@@ -48,8 +48,10 @@ except for the ElevenLabs proxy.
 8. The sidecar routes the voice id (see the next section). The engine returns
    samples. The sidecar encodes them as WAV bytes.
 9. The frontend plays the WAV with the Web Audio API.
-10. The highlighter follows the speech. Kokoro gives word timings. Kitten gives
-    none, so the frontend spreads the highlight over the sentence length.
+10. The highlighter follows the speech. Only the ElevenLabs engine returns
+    word timings. All other engines return none, so the frontend spreads the
+    highlight over the sentence length with the proportional schedule in
+    `frontend/js/tts/timing.js`.
 
 ## Voice identity and routing
 
