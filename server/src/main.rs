@@ -12,6 +12,8 @@ use serde_json::{json, Value};
 use tower_http::services::ServeDir;
 
 mod arxiv;
+mod extract;
+mod segment;
 mod tts;
 
 #[derive(Clone)]
@@ -185,7 +187,67 @@ struct ExtractBody {
 }
 
 async fn post_extract(State(st): State<AppState>, Json(body): Json<ExtractBody>) -> Response {
-    // Build the payload the Python sidecar expects: {text} or {html, source_url}.
+    // SOUFFLEUR_TTS_LEGACY=1 keeps the A/B: /extract proxies to the Python
+    // sidecar. Since P3 the Rust engine serves it in-process.
+    if st.legacy_tts {
+        return proxy_extract(&st, body).await;
+    }
+
+    // Same input precedence as before: text, then html, then url.
+    let text = body.text.filter(|t| !t.trim().is_empty());
+    let (html, source_url) = if text.is_none() {
+        if let Some(html) = body.html.filter(|h| !h.trim().is_empty()) {
+            (Some(html), body.source_url)
+        } else if let Some(url) = body.url.filter(|u| !u.trim().is_empty()) {
+            // URL fetch (with the arXiv handling) stays in Rust.
+            match arxiv::fetch_html(&st.client, &url).await {
+                Ok(html) => (Some(html), Some(url)),
+                Err(msg) => {
+                    return (
+                        StatusCode::UNPROCESSABLE_ENTITY,
+                        Json(json!({ "detail": msg })),
+                    )
+                        .into_response()
+                }
+            }
+        } else {
+            (None, None)
+        }
+    } else {
+        (None, None)
+    };
+
+    if text.is_none() && html.is_none() {
+        return (
+            StatusCode::UNPROCESSABLE_ENTITY,
+            Json(json!({ "detail": "Provide url, text, or html" })),
+        )
+            .into_response();
+    }
+
+    // Readability + segmentation is CPU-bound; keep it off the async runtime.
+    let extracted = tokio::task::spawn_blocking(move || {
+        extract::extract(text.as_deref(), html.as_deref(), source_url.as_deref())
+    })
+    .await;
+
+    match extracted {
+        Ok(Ok(value)) => Json(value).into_response(),
+        Ok(Err(detail)) => (
+            StatusCode::UNPROCESSABLE_ENTITY,
+            Json(json!({ "detail": detail })),
+        )
+            .into_response(),
+        Err(e) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({ "detail": format!("Extraction task failed: {e}") })),
+        )
+            .into_response(),
+    }
+}
+
+/// Legacy A/B path: forward the sidecar's payload ({text} or {html, source_url}).
+async fn proxy_extract(st: &AppState, body: ExtractBody) -> Response {
     let payload: Value = if let Some(text) = body.text.filter(|t| !t.trim().is_empty()) {
         json!({ "text": text })
     } else if let Some(html) = body.html.filter(|h| !h.trim().is_empty()) {
@@ -194,7 +256,10 @@ async fn post_extract(State(st): State<AppState>, Json(body): Json<ExtractBody>)
         match arxiv::fetch_html(&st.client, &url).await {
             Ok(html) => json!({ "html": html, "source_url": url }),
             Err(msg) => {
-                return (StatusCode::UNPROCESSABLE_ENTITY, Json(json!({ "detail": msg })))
+                return (
+                    StatusCode::UNPROCESSABLE_ENTITY,
+                    Json(json!({ "detail": msg })),
+                )
                     .into_response()
             }
         }
