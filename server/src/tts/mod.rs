@@ -1,10 +1,10 @@
 //! TTS engine dispatch.
 //!
-//! P1 (plan `docs/plans/2026-12-17-rust-engine.md`): every voice id without
-//! the `kitten:` prefix is a Kokoro voice and is served in-process by
-//! [`kokoro`]. P2 adds the `kitten:` arm here; until then, `main.rs` keeps
-//! routing `kitten:` ids to the Python sidecar.
+//! Plan `docs/plans/2026-12-17-rust-engine.md`: voice ids with the `kitten:`
+//! prefix are Kitten-TTS voices ([`kitten`]); every other id is a Kokoro
+//! voice ([`kokoro`). Both engines run in-process.
 
+pub mod kitten;
 pub mod kokoro;
 pub mod wav;
 
@@ -36,10 +36,7 @@ impl std::error::Error for TtsError {}
 /// sample rate in Hz).
 pub fn synthesize(text: &str, voice_id: &str) -> Result<(Vec<f32>, u32), TtsError> {
     if voice_id.starts_with("kitten:") {
-        // P2 adds the Kitten arm. In P1 `main.rs` never sends kitten: ids here.
-        return Err(TtsError::Engine(
-            "kitten: voices are not served by the Rust engine yet".to_string(),
-        ));
+        return kitten::synthesize(text, voice_id);
     }
     kokoro::synthesize(text, voice_id)
 }

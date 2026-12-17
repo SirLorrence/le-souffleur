@@ -53,3 +53,35 @@ Result: P1 verified — /tmp/p1.wav is RIFF WAVE PCM 16-bit mono 24000 Hz,
 6.08 s vs 5.59 s reference (+8.8%, within 15%), peak 0.591 / rms 0.0700
 (reference 0.584 / 0.0742), no clipping; `cargo test` 8 passed; legacy proxy
 (SOUFFLEUR_TTS_LEGACY=1 → :8001 sidecar) still serves /synthesize.
+
+## P2 — Kitten engine in Rust
+
+Deviation 1: the plan's espeak voice table says `fr -> "fr-fr"`, but
+`espeak_SetVoiceByName("fr-fr")` inside the espeak-ng copy bundled in
+espeak-rs-sys 0.1.9 returns an error (`Failed to set eSpeak-ng voice to:
+`fr-fr``), while the system espeak-ng CLI accepts `-v fr-fr`. Plain `"fr"`
+is accepted by the bundled library and produces plausible French phonemes
+(`bɔ̃ʒˈuʁ...`, checked via the phoneme-probe test and pw-play exit status). The table now maps `fr -> "fr"`; every other entry of the
+plan table was left as given. This was the ONE honest fix attempt; it resolved
+the failure. (Plain names like `de`, `pt-br` would need the same treatment if
+the bundled library rejects them — not exercised yet because their voice files
+are not in the cache; see Observation 1.)
+
+Observation 1: `~/.cache/le-souffleur/kitten-tts-2-mini/` only contains
+`voices_en.npz` and `voices_fr.npz`. Requests for the other 14 languages fail
+with `missing voice file: .../voices_<lang>.npz` (HTTP 502) until those files
+are downloaded from the same HuggingFace repo. Not a code bug; the plan's
+Preconditions list all `voices_<lang>.npz` as downloads.
+
+Observation 2: `vocab.json` does contain `"("` (id 12) and `")"` (id 13), but
+per the execution instructions `(` and `)` are mapped to the id of `,`
+instead; everything else follows the plan's token rules (`[0] + ids + [10, 0]`,
+510-token chunks, style row `min(token_len - 1, 509)`, duration-based trim,
+f = min(120, len/8) fades, 0.15 s silence between chunks).
+
+Result: P2 verified — /tmp/p2-fr.wav and /tmp/p2-en.wav are RIFF WAVE PCM
+16-bit mono 24000 Hz; durations 2.73 s vs 2.92 s reference (-6.5%) and 3.38 s
+vs 3.40 s (-0.6%); no clipped samples; `GET /kitten/voices` serves 118 voices
+across 16 languages; `/speak` with `kitten:` ids is served in-process; unknown
+`kitten:` voice → 422; `SOUFFLEUR_TTS_LEGACY=1` still proxies /synthesize to
+the sidecar (checked on a :8010 test instance); `cargo test` 12 passed.

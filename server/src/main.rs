@@ -20,9 +20,8 @@ struct AppState {
     tts_url: String,
     elevenlabs_key: Option<String>,
     /// SOUFFLEUR_TTS_LEGACY=1: /synthesize always proxies to the Python
-    /// sidecar (the A/B reference). Off by default in P1: Rust serves every
-    /// non-`kitten:` voice id itself; `kitten:` ids still go to the sidecar
-    /// until P2.
+    /// sidecar (the A/B reference). Off by default since P2: Rust serves every
+    /// voice id itself, `kitten:` ids included.
     legacy_tts: bool,
 }
 
@@ -86,37 +85,48 @@ async fn get_providers(State(st): State<AppState>) -> Json<Vec<Provider>> {
     Json(out)
 }
 
-/// Live-probe the sidecar for Kitten-TTS voices: the voice list is data from the
-/// loaded model (118 entries for mini), so Rust cannot hardcode it. Probe failure
-/// (sidecar down, model unavailable) simply means the engine is absent.
+/// Live-probe for Kitten-TTS voices. Since P2 the list is served locally from
+/// `~/.cache/le-souffleur/kitten-tts-2-mini/config.json`; the sidecar probe is
+/// only a fallback (e.g. when the model cache is incomplete).
 async fn kitten_provider(client: &reqwest::Client, tts_url: &str) -> Provider {
-    let mut p = Provider {
-        id: "kitten",
-        label: "Kitten-TTS 2 (local)",
-        available: false,
-        local: true,
-        voices: vec![],
-    };
-    if let Ok(resp) = client.get(format!("{}/kitten/voices", tts_url)).send().await {
-        if resp.status().is_success() {
-            if let Ok(v) = resp.json::<serde_json::Value>().await {
-                if let Some(arr) = v.as_array() {
-                    p.voices = arr
-                        .iter()
-                        .filter_map(|x| {
-                            Some(ProviderVoice {
-                                id: x.get("id")?.as_str()?.to_string(),
-                                name: x.get("name")?.as_str()?.to_string(),
-                                lang: x.get("lang")?.as_str()?.to_string(),
+    let mut voices: Vec<ProviderVoice> = tts::kitten::voices()
+        .map(|vs| {
+            vs.iter()
+                .map(|v| ProviderVoice {
+                    id: v.id.clone(),
+                    name: v.name.clone(),
+                    lang: v.lang.clone(),
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    if voices.is_empty() {
+        if let Ok(resp) = client.get(format!("{}/kitten/voices", tts_url)).send().await {
+            if resp.status().is_success() {
+                if let Ok(v) = resp.json::<serde_json::Value>().await {
+                    if let Some(arr) = v.as_array() {
+                        voices = arr
+                            .iter()
+                            .filter_map(|x| {
+                                Some(ProviderVoice {
+                                    id: x.get("id")?.as_str()?.to_string(),
+                                    name: x.get("name")?.as_str()?.to_string(),
+                                    lang: x.get("lang")?.as_str()?.to_string(),
+                                })
                             })
-                        })
-                        .collect();
-                    p.available = !p.voices.is_empty();
+                            .collect();
+                    }
                 }
             }
         }
     }
-    p
+    Provider {
+        id: "kitten",
+        label: "Kitten-TTS 2 (local)",
+        available: !voices.is_empty(),
+        local: true,
+        voices,
+    }
 }
 
 async fn elevenlabs_provider(client: &reqwest::Client, key: &str) -> Provider {
@@ -152,6 +162,18 @@ async fn elevenlabs_provider(client: &reqwest::Client, key: &str) -> Provider {
         }
     }
     p
+}
+
+/// The Kitten voice list, served from the local model cache (P2).
+async fn get_kitten_voices() -> Response {
+    match tts::kitten::voices() {
+        Ok(vs) => Json(vs).into_response(),
+        Err(e) => (
+            StatusCode::SERVICE_UNAVAILABLE,
+            Json(json!({ "detail": e.to_string() })),
+        )
+            .into_response(),
+    }
 }
 
 #[derive(Deserialize)]
@@ -216,10 +238,9 @@ fn default_voice() -> String {
 }
 
 async fn post_synthesize(State(st): State<AppState>, Json(body): Json<SynthBody>) -> Response {
-    // P1: the Rust engine serves every voice id without the `kitten:` prefix.
-    // Kitten ids keep proxying to the sidecar until P2; SOUFFLEUR_TTS_LEGACY=1
-    // forces the sidecar for everything (A/B reference).
-    if !st.legacy_tts && !body.voice_id.starts_with("kitten:") {
+    // P2: the Rust engine serves every voice id, `kitten:` ids included.
+    // SOUFFLEUR_TTS_LEGACY=1 forces the sidecar for everything (A/B reference).
+    if !st.legacy_tts {
         return rust_synthesize(&body.text, &body.voice_id).await;
     }
 
@@ -325,6 +346,12 @@ struct SpeakBody {
 }
 
 async fn post_speak(State(st): State<AppState>, Json(body): Json<SpeakBody>) -> Response {
+    // P2: `kitten:` ids are served in-process; anything else keeps the
+    // sidecar's /synthesize_text route (unless legacy mode, where /synthesize
+    // already proxies everything).
+    if !st.legacy_tts && body.voice_id.starts_with("kitten:") {
+        return rust_synthesize(&body.text, &body.voice_id).await;
+    }
     match st
         .client
         .post(format!("{}/synthesize_text", st.tts_url))
@@ -363,6 +390,7 @@ async fn main() {
 
     let app = Router::new()
         .route("/voices", get(get_voices))
+        .route("/kitten/voices", get(get_kitten_voices))
         .route("/tts/providers", get(get_providers))
         .route("/tts/elevenlabs", post(post_elevenlabs))
         .route("/extract", post(post_extract))

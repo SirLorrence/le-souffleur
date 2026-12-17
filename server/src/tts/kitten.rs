@@ -1,0 +1,485 @@
+//! Kitten-TTS 2 mini, in-process.
+//!
+//! Pipeline (plan `docs/plans/2026-12-17-rust-engine.md`, fact sheet):
+//! G2P (misaki-rs for English, espeak-rs 0.1 for every other language) ->
+//! fold odd characters -> filter through `vocab.json` -> chunks of at most
+//! 510 tokens -> `[0] + ids + [10, 0]` through the ONNX graph -> clip,
+//! trim by graph durations, fade, join chunks with 0.15 s of silence.
+//!
+//! Model files live in `~/.cache/le-souffleur/kitten-tts-2-mini/`:
+//! `config.json`, `vocab.json`, `kitten_tts_2_mini.onnx`, `voices_<lang>.npz`.
+
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex, OnceLock};
+
+use misaki_rs::{G2P, Language};
+use serde::Serialize;
+
+use super::TtsError;
+
+pub const SAMPLE_RATE: u32 = 24000;
+/// Maximum tokens per graph call.
+const CHUNK_TOKENS: usize = 510;
+/// Silence inserted between chunks: 0.15 s at 24 kHz.
+const CHUNK_SILENCE_SAMPLES: usize = 3600;
+/// End token appended after the phoneme ids (token sequence `[0] + ids + [10, 0]`).
+const END_TOKEN: i64 = 10;
+
+/// One voice entry from `config.json` `voices`.
+#[derive(serde::Deserialize)]
+struct VoiceDef {
+    key: String,
+    name: String,
+}
+
+/// A voice as served by `GET /kitten/voices`.
+#[derive(Serialize)]
+pub struct VoiceInfo {
+    pub id: String,
+    pub name: String,
+    pub lang: String,
+    pub engine: &'static str,
+}
+
+/// espeak voice per Kitten language code (plan table, exact).
+fn espeak_voice(lang: &str) -> Option<&'static str> {
+    Some(match lang {
+        // Plan table says "fr-fr", but the espeak-ng copy bundled inside
+        // espeak-rs-sys 0.1.9 rejects that regional variant name via
+        // espeak_SetVoiceByName (the newer system espeak-ng CLI accepts it).
+        // "fr" works and is the same voice family. See NOTES.md.
+        "fr" => "fr",
+        "de" => "de",
+        "es" => "es",
+        "it" => "it",
+        "pt" => "pt-br",
+        "ru" => "ru",
+        "nl" => "nl",
+        "tr" => "tr",
+        "sv" => "sv",
+        "da" => "da",
+        "fi" => "fi",
+        "hi" => "hi",
+        "ko" => "ko",
+        "ja" => "ja",
+        "sw" => "sw",
+        "en" => "en-us",
+        _ => return None,
+    })
+}
+
+/// Characters folded before mapping to vocab ids (plan, exact list).
+const FOLD: &[(&str, &str)] = &[
+    ("\u{032a}", ""),
+    ("\u{0329}", ""),
+    ("\u{030d}", ""),
+    ("\u{032f}", ""),
+    ("\u{026d}", "l"),
+    ("\u{026b}", "l"),
+    ("\u{0275}", "\u{00f8}"),
+    ("\u{03b5}", "\u{025b}"),
+    ("\u{202f}", " "),
+    ("\t", " "),
+    ("\u{00bf}", ""),
+    ("\u{00a1}", ""),
+];
+
+fn fold(s: &str) -> String {
+    let mut out = s.to_string();
+    for (from, to) in FOLD {
+        if out.contains(from) {
+            out = out.replace(from, to);
+        }
+    }
+    out
+}
+
+/// One voice's style table: float32 `[510, 256]`, indexed by token count.
+struct VoiceTable {
+    rows: usize,
+    dim: usize,
+    data: Vec<f32>,
+}
+
+impl VoiceTable {
+    /// Style row for a chunk of `token_len` tokens: `min(token_len - 1, rows - 1)`.
+    fn style_row(&self, token_len: usize) -> &[f32] {
+        let last = self.rows.saturating_sub(1);
+        let row = token_len.saturating_sub(1).min(last);
+        &self.data[row * self.dim..(row + 1) * self.dim]
+    }
+}
+
+struct Engine {
+    #[allow(dead_code)]
+    env: ort::environment::Environment,
+    /// `Session::run` takes `&mut self`; a mutex serializes concurrent
+    /// requests through the graph.
+    session: Mutex<ort::session::Session>,
+    /// vocab character -> token id, from `kitten-tts-2-mini/vocab.json`.
+    vocab: HashMap<String, i64>,
+    /// Known language codes (config.json `languages` keys).
+    languages: Vec<String>,
+    /// Voice keys per language code (config.json `voices`).
+    voices: HashMap<String, Vec<VoiceDef>>,
+    /// Style tables, lazy-loaded per voice, keyed by `<key>-<lang>`.
+    tables: Mutex<HashMap<String, Arc<VoiceTable>>>,
+}
+
+static ENGINE: OnceLock<Result<Engine, TtsError>> = OnceLock::new();
+static G2P_US: OnceLock<G2P> = OnceLock::new();
+
+fn cache_dir() -> Result<PathBuf, TtsError> {
+    let home = std::env::var("HOME").map_err(|_| TtsError::Engine("HOME is not set".into()))?;
+    Ok(PathBuf::from(home).join(".cache/le-souffleur/kitten-tts-2-mini"))
+}
+
+fn load_engine() -> Result<Engine, TtsError> {
+    let dir = cache_dir()?;
+    let config_path = dir.join("config.json");
+    let vocab_path = dir.join("vocab.json");
+    let onnx_path = dir.join("kitten_tts_2_mini.onnx");
+    for path in [&config_path, &vocab_path, &onnx_path] {
+        if !path.exists() {
+            return Err(TtsError::Engine(format!(
+                "missing model file: {} (download the KittenML/kitten-tts-2-mini \
+                 files from https://huggingface.co/KittenML/kitten-tts-2-mini/)",
+                path.display()
+            )));
+        }
+    }
+
+    let config: serde_json::Value = serde_json::from_str(
+        &std::fs::read_to_string(&config_path)
+            .map_err(|e| TtsError::Engine(format!("read config.json: {e}")))?,
+    )
+        .map_err(|e| TtsError::Engine(format!("config.json: {e}")))?;
+    let languages: Vec<String> = config
+        .get("languages")
+        .and_then(|v| v.as_object())
+        .map(|m| m.keys().cloned().collect())
+        .ok_or_else(|| TtsError::Engine("config.json: no languages".into()))?;
+    let voices: HashMap<String, Vec<VoiceDef>> = serde_json::from_value(
+        config.get("voices").cloned().unwrap_or(serde_json::Value::Object(
+            serde_json::Map::new(),
+        )),
+    )
+    .map_err(|e| TtsError::Engine(format!("config.json voices: {e}")))?;
+
+    let vocab: HashMap<String, i64> =
+        serde_json::from_str(
+            &std::fs::read_to_string(&vocab_path)
+                .map_err(|e| TtsError::Engine(format!("read vocab.json: {e}")))?,
+        )
+            .map_err(|e| TtsError::Engine(format!("vocab.json: {e}")))?;
+
+    let env = ort::init().build().map_err(|e| TtsError::Engine(e.to_string()))?;
+    let session = ort::session::Session::builder(&env)
+        .and_then(|mut b| b.commit_from_file(&onnx_path))
+        .map_err(|e| TtsError::Engine(e.to_string()))?;
+
+    Ok(Engine {
+        env,
+        session: Mutex::new(session),
+        vocab,
+        languages,
+        voices,
+        tables: Mutex::new(HashMap::new()),
+    })
+}
+
+fn engine() -> Result<&'static Engine, TtsError> {
+    ENGINE.get_or_init(load_engine).as_ref().map_err(Clone::clone)
+}
+
+/// Load (once) the style table for voice `<key>` of language `lang`, from
+/// `voices_<lang>.npz`. Every voice key in the file is a float32 `[510, 256]`
+/// style table; we keep the one the voice id names.
+fn voice_table(eng: &Engine, lang: &str, key: &str) -> Result<Arc<VoiceTable>, TtsError> {
+    let cache_key = format!("{key}-{lang}");
+    {
+        let tables = eng
+            .tables
+            .lock()
+            .map_err(|_| TtsError::Engine("voice table mutex poisoned".into()))?;
+        if let Some(t) = tables.get(&cache_key) {
+            return Ok(Arc::clone(t));
+        }
+    }
+    let path = cache_dir()?.join(format!("voices_{lang}.npz"));
+    if !path.exists() {
+        return Err(TtsError::Engine(format!("missing voice file: {}", path.display())));
+    }
+    let mut archive =
+        npyz::npz::NpzArchive::open(&path).map_err(|e| TtsError::Engine(e.to_string()))?;
+    let npy = archive
+        .by_name(key)
+        .map_err(|e| TtsError::Engine(e.to_string()))?
+        .ok_or_else(|| TtsError::UnknownVoice(format!("{key}-{lang}")))?;
+    let shape: Vec<usize> = npy.shape().iter().map(|&d| d as usize).collect();
+    if shape.len() < 2 {
+        return Err(TtsError::Engine(format!("voice '{key}': unexpected shape {shape:?}")));
+    }
+    let rows = shape[0];
+    let dim: usize = shape[1..].iter().product();
+    let data: Vec<f32> = npy.into_vec().map_err(|e| TtsError::Engine(e.to_string()))?;
+    if data.len() != rows * dim {
+        return Err(TtsError::Engine(format!(
+            "voice '{key}': shape {shape:?} but {} floats",
+            data.len()
+        )));
+    }
+    let table = Arc::new(VoiceTable { rows, dim, data });
+    eng.tables
+        .lock()
+        .map_err(|_| TtsError::Engine("voice table mutex poisoned".into()))?
+        .insert(cache_key, Arc::clone(&table));
+    Ok(table)
+}
+
+/// G2P for one Kitten language: misaki-rs for English, espeak-rs otherwise.
+fn phonemize(lang: &str, text: &str) -> Result<String, TtsError> {
+    if lang == "en" {
+        let g2p = G2P_US.get_or_init(|| G2P::new(Language::EnglishUS));
+        let (phonemes, _tokens) = g2p
+            .g2p(text)
+            .map_err(|e| TtsError::Engine(format!("G2P failed: {e}")))?;
+        return Ok(phonemes);
+    }
+    let voice = espeak_voice(lang)
+        .ok_or_else(|| TtsError::Engine(format!("no espeak voice for language '{lang}'")))?;
+    let sentences = espeak_rs::text_to_phonemes(text, voice, None, true, false)
+        .map_err(|e| TtsError::Engine(format!("espeak G2P failed: {e}")))?;
+    Ok(sentences.concat())
+}
+
+/// Synthesize `text` with a Kitten voice id (`kitten:<key>-<lang>`).
+pub fn synthesize(text: &str, voice_id: &str) -> Result<(Vec<f32>, u32), TtsError> {
+    if text.trim().is_empty() {
+        return Err(TtsError::NothingToSpeak);
+    }
+
+    let eng = engine()?;
+
+    // Voice id: strip `kitten:`, split at the LAST hyphen for the lang.
+    let bare = voice_id.strip_prefix("kitten:").unwrap_or(voice_id);
+    let Some((key, lang)) = bare.rsplit_once('-') else {
+        return Err(TtsError::UnknownVoice(voice_id.to_string()));
+    };
+    if !eng.languages.iter().any(|l| l == lang) {
+        return Err(TtsError::UnknownVoice(voice_id.to_string()));
+    }
+    let key_ok = eng
+        .voices
+        .get(lang)
+        .map(|vs| vs.iter().any(|v| v.key == key))
+        .unwrap_or(false);
+    if !key_ok {
+        return Err(TtsError::UnknownVoice(voice_id.to_string()));
+    }
+
+    let phonemes = phonemize(lang, text)?;
+    let folded = fold(&phonemes);
+
+    // Map to vocab ids; "(" and ")" map to the id of ",". Drop anything else
+    // that is not a vocab key.
+    let comma_id = eng.vocab.get(",").copied();
+    let mut ids: Vec<i64> = Vec::new();
+    for c in folded.chars() {
+        if c == '(' || c == ')' {
+            if let Some(id) = comma_id {
+                ids.push(id);
+            }
+        } else if let Some(&id) = eng.vocab.get(&c.to_string()) {
+            ids.push(id);
+        }
+    }
+    if ids.is_empty() {
+        return Err(TtsError::NothingToSpeak);
+    }
+
+    // Chunks of at most CHUNK_TOKENS tokens, joined with silence.
+    let mut samples: Vec<f32> = Vec::new();
+    let mut first = true;
+    for chunk in ids.chunks(CHUNK_TOKENS) {
+        if !first {
+            samples.extend(std::iter::repeat(0.0f32).take(CHUNK_SILENCE_SAMPLES));
+        }
+        samples.extend(run_chunk(eng, lang, key, chunk, first)?);
+        first = false;
+    }
+
+    Ok((samples, SAMPLE_RATE))
+}
+
+fn run_chunk(
+    eng: &Engine,
+    lang: &str,
+    key: &str,
+    ids: &[i64],
+    is_first_chunk: bool,
+) -> Result<Vec<f32>, TtsError> {
+    let table = voice_table(eng, lang, key)?;
+
+    // Graph token sequence: [0] + ids + [10, 0].
+    let tokens: Vec<i64> = std::iter::once(0i64)
+        .chain(ids.iter().copied())
+        .chain([END_TOKEN, 0i64])
+        .collect();
+
+    let style_row = table.style_row(ids.len());
+    let style = ndarray::Array2::<f32>::from_shape_vec((1, style_row.len()), style_row.to_vec())
+        .map_err(|e| TtsError::Engine(e.to_string()))?;
+    let tokens_arr =
+        ndarray::Array2::<i64>::from_shape_vec((1, tokens.len()), tokens)
+            .map_err(|e| TtsError::Engine(e.to_string()))?;
+    let speed = ndarray::Array1::<f32>::from_vec(vec![1.0f32]);
+
+    let mut session = eng
+        .session
+        .lock()
+        .map_err(|_| TtsError::Engine("ORT session mutex poisoned".into()))?;
+    let outputs = session
+        .run(ort::inputs![
+            "input_ids" => ort::value::Tensor::from_array(tokens_arr)
+                .map_err(|e| TtsError::Engine(e.to_string()))?,
+            "style" => ort::value::Tensor::from_array(style)
+                .map_err(|e| TtsError::Engine(e.to_string()))?,
+            "speed" => ort::value::Tensor::from_array(speed)
+                .map_err(|e| TtsError::Engine(e.to_string()))?,
+        ])
+        .map_err(|e| TtsError::Engine(format!("ONNX inference failed: {e}")))?;
+
+    let waveform: Vec<f32> = outputs["waveform"]
+        .try_extract_array::<f32>()
+        .map_err(|e| TtsError::Engine(e.to_string()))?
+        .iter()
+        .map(|x| x.clamp(-1.0, 1.0))
+        .collect();
+    let durations: Vec<i64> = outputs["durations"]
+        .try_extract_array::<i64>()
+        .map_err(|e| TtsError::Engine(e.to_string()))?
+        .iter()
+        .copied()
+        .collect();
+
+    Ok(postprocess(waveform, &durations, is_first_chunk))
+}
+
+/// Trim leading/trailing samples using the graph's per-token durations, then
+/// apply the short linear fades. Pure function; unit-tested below.
+fn postprocess(mut w: Vec<f32>, durations: &[i64], is_first_chunk: bool) -> Vec<f32> {
+    if w.is_empty() || durations.is_empty() {
+        return w;
+    }
+    let total: i64 = durations.iter().sum();
+    let spf = ((w.len() as f64) / (total.max(1) as f64)).round().max(1.0) as usize;
+    let lead = if is_first_chunk {
+        0
+    } else {
+        (durations[0].saturating_sub(1) as usize) * spf
+    };
+    let trail = (durations[durations.len() - 1].saturating_sub(1) as usize) * spf;
+    if lead + trail + spf < w.len() {
+        w = if trail > 0 {
+            w[lead..w.len() - trail].to_vec()
+        } else {
+            w[lead..].to_vec()
+        };
+    }
+    // Linear fade in over the first f samples, fade out over the last f.
+    let f = 120.min(w.len() / 8);
+    let n = w.len();
+    for i in 0..f {
+        let g = i as f32 / f as f32;
+        w[i] *= g;
+        w[n - 1 - i] *= g;
+    }
+    w
+}
+
+/// The Kitten voice list, as served by `GET /kitten/voices`:
+/// `[{"id":"<key>-<lang>","name":"<name> (<lang>)","lang","engine"}]`.
+pub fn voices() -> Result<Vec<VoiceInfo>, TtsError> {
+    let eng = engine()?;
+    let mut langs: Vec<&String> = eng.languages.iter().collect();
+    langs.sort();
+    let mut out = Vec::new();
+    for lang in langs {
+        let Some(defs) = eng.voices.get(lang) else { continue };
+        for d in defs {
+            out.push(VoiceInfo {
+                id: format!("{}-{}", d.key, lang),
+                name: format!("{} ({})", d.name, lang),
+                lang: lang.to_string(),
+                engine: "kitten",
+            });
+        }
+    }
+    Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn style_row_clamps_at_last_row() {
+        let t = VoiceTable { rows: 510, dim: 2, data: vec![0.0; 1020] };
+        assert_eq!(t.style_row(1), &t.data[0..2]);
+        assert_eq!(t.style_row(5), &t.data[8..10]);
+        assert_eq!(t.style_row(510), &t.data[1018..1020]);
+        assert_eq!(t.style_row(9999), &t.data[1018..1020]); // clamped to 509
+    }
+
+    #[test]
+    fn fold_replaces_known_characters() {
+        let folded = fold("\u{026d}\u{026b}\u{0275}\u{03b5}\u{202f}\t\u{00bf}\u{00a1}\u{032a}\u{0329}\u{030d}\u{032f}x");
+        assert_eq!(folded, "ll\u{00f8}\u{025b}  x");
+    }
+
+    #[test]
+    fn postprocess_trims_and_fades() {
+        // 10 tokens, each duration 4 -> total 40; 80 samples -> spf = 2.
+        let durations = vec![4i64; 10];
+        let w: Vec<f32> = (0..80).map(|i| i as f32 / 80.0).collect();
+        // First chunk: no lead trim, trail = (4-1)*2 = 6.
+        let out = postprocess(w.clone(), &durations, true);
+        assert_eq!(out.len(), 80 - 6);
+        // Non-first chunk also drops lead = (4-1)*2 = 6.
+        let out2 = postprocess(w, &durations, false);
+        assert_eq!(out2.len(), 80 - 12);
+        // Fade: first sample is 0, last sample is 0.
+        assert_eq!(out[0], 0.0);
+        let last = out.len() - 1;
+        assert_eq!(out[last], 0.0);
+    }
+
+    #[test]
+    fn postprocess_no_trim_when_too_short() {
+        let durations = vec![4i64; 10]; // total 40 -> spf >= 1
+        let w = vec![0.5f32; 5];
+        let out = postprocess(w, &durations, false);
+        assert_eq!(out.len(), 5); // lead+trail+spf >= len, nothing trimmed
+    }
+}
+
+#[cfg(test)]
+mod phoneme_probe {
+    use super::{espeak_voice, fold, phonemize};
+    #[test]
+    fn print_p2_sentence_phonemes() {
+        // Sanity anchor for the P2 report: the G2P strings the two verification
+        // sentences produce (misaki en-us, espeak fr). Exact strings can shift
+        // across G2P versions; what matters is that they are non-empty and fold
+        // cleanly.
+        let en = phonemize("en", "The quick brown fox jumps over the lazy dog.").unwrap();
+        let fr = phonemize("fr", "Bonjour, ceci est un test de lecture.").unwrap();
+        println!("EN phonemes: {en}");
+        println!("FR phonemes: {fr}");
+        assert!(!en.is_empty() && !fr.is_empty());
+        assert_eq!(espeak_voice("fr"), Some("fr"));
+        assert_eq!(fold("a\t\u{202f}b"), "a  b");
+    }
+}
