@@ -1,6 +1,7 @@
 // tts/engines.js — engine registry + voice-picker helpers.
 import { WebSpeechEngine } from "./webspeech.js";
 import { KokoroServerEngine } from "./kokoro-server.js";
+import { ElevenLabsEngine } from "./elevenlabs.js";
 import { fetchProviders } from "../api.js";
 
 /** @returns {Promise<object[]>} engines in voice-picker order. */
@@ -14,6 +15,9 @@ export async function buildEngines() {
   if (kokoro && kokoro.available) engines.push(new KokoroServerEngine(kokoro.voices));
 
   if (WebSpeechEngine.isSupported()) engines.push(new WebSpeechEngine());
+
+  const eleven = providers.find((p) => p.id === "elevenlabs");
+  if (eleven && eleven.available) engines.push(new ElevenLabsEngine(eleven.voices));
 
   return engines;
 }
