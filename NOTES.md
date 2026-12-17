@@ -84,4 +84,23 @@ Result: P2 verified — /tmp/p2-fr.wav and /tmp/p2-en.wav are RIFF WAVE PCM
 vs 3.40 s (-0.6%); no clipped samples; `GET /kitten/voices` serves 118 voices
 across 16 languages; `/speak` with `kitten:` ids is served in-process; unknown
 `kitten:` voice → 422; `SOUFFLEUR_TTS_LEGACY=1` still proxies /synthesize to
-the sidecar (checked on a :8010 test instance); `cargo test` 12 passed.
+the sidecar (checked on a :8010 test instance); `cargo test` 13 passed (P2 state).
+
+Deviation 2 (found during post-commit re-verification): ort 2.0.0-rc.15 allows
+only ONE `Environment` per process (`environment.rs`: the second
+`ort::init().build()` returns "only one environment is allowed per process").
+`kokoro.rs` and `kitten.rs` each built their own env, so whichever engine
+initialized second failed every request with HTTP 502 (the P2 verification only
+exercised `kitten:` voices, so this went unnoticed). Fix: a single shared
+`ort_env()` in `server/src/tts/mod.rs`, used by both engines. This required a
+two-line edit to `server/src/tts/kokoro.rs`, a file outside the plan's P2 edit
+list — logged here first, per execution rule 4.
+
+Observation 3 (ja routing divergence, accepted): the shipped Python frontend
+(`kittenml .../phonemize_v2.py`) routes `ja` through misaki (`misaki.ja.JAG2P`),
+while the P2 brief's espeak table says `ja -> "ja"`. misaki-rs 0.12 has no
+Japanese `Language` variant (only `EnglishUS`, plus `EnglishGB` behind a
+feature), so the Rust engine must use espeak for `ja`. No `voices_ja.npz` is in
+the local cache, so no P2 parity check was possible; re-check when ja voice
+files are downloaded. (`zh` is not a Kitten language at all, so the Python
+frontend's zh/misaki path has no Kitten counterpart.)

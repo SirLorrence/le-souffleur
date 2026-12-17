@@ -9,6 +9,21 @@ pub mod kokoro;
 pub mod wav;
 
 use std::fmt;
+use std::sync::OnceLock;
+
+/// ONNX Runtime allows only one environment per process: ort 2.0.0-rc.15
+/// rejects the second `ort::init().build()` with "only one environment is
+/// allowed per process". Both engines share this single environment.
+static ORT_ENV: OnceLock<Result<ort::environment::Environment, TtsError>> = OnceLock::new();
+
+fn init_ort_env() -> Result<ort::environment::Environment, TtsError> {
+    ort::init().build().map_err(|e| TtsError::Engine(e.to_string()))
+}
+
+/// The process-wide ORT environment, created on first use.
+pub fn ort_env() -> Result<&'static ort::environment::Environment, TtsError> {
+    ORT_ENV.get_or_init(init_ort_env).as_ref().map_err(Clone::clone)
+}
 
 #[derive(Debug, Clone)]
 pub enum TtsError {

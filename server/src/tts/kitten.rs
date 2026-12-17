@@ -112,8 +112,9 @@ impl VoiceTable {
 }
 
 struct Engine {
+    /// Shared process-wide ORT environment (see `super::ort_env`).
     #[allow(dead_code)]
-    env: ort::environment::Environment,
+    env: &'static ort::environment::Environment,
     /// `Session::run` takes `&mut self`; a mutex serializes concurrent
     /// requests through the graph.
     session: Mutex<ort::session::Session>,
@@ -174,7 +175,7 @@ fn load_engine() -> Result<Engine, TtsError> {
         )
             .map_err(|e| TtsError::Engine(format!("vocab.json: {e}")))?;
 
-    let env = ort::init().build().map_err(|e| TtsError::Engine(e.to_string()))?;
+    let env = super::ort_env()?;
     let session = ort::session::Session::builder(&env)
         .and_then(|mut b| b.commit_from_file(&onnx_path))
         .map_err(|e| TtsError::Engine(e.to_string()))?;
