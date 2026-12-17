@@ -63,7 +63,7 @@ souffleur-speak --server http://127.0.0.1:8000
 
 ## Kitten-TTS 2 voices
 Kitten voices use the form `kitten:<key>-<language>`, for example
-`kitten:eleanor-en` or `kitten:camille-fr`. The sidecar loads 118 Kitten voices
+`kitten:eleanor-en` or `kitten:camille-fr`. The Rust server loads 118 Kitten voices
 across 16 languages (the tiny family, CPU/ONNX — no GPU needed). To load a
 different tier instead of the default mini, set the environment variable for the
 server:

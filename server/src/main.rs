@@ -8,7 +8,7 @@ use axum::{
 };
 use axum::http::{header, StatusCode};
 use serde::{Deserialize, Serialize};
-use serde_json::{json, Value};
+use serde_json::json;
 use tower_http::services::ServeDir;
 
 mod arxiv;
@@ -19,12 +19,7 @@ mod tts;
 #[derive(Clone)]
 struct AppState {
     client: reqwest::Client,
-    tts_url: String,
     elevenlabs_key: Option<String>,
-    /// SOUFFLEUR_TTS_LEGACY=1: /synthesize always proxies to the Python
-    /// sidecar (the A/B reference). Off by default since P2: Rust serves every
-    /// voice id itself, `kitten:` ids included.
-    legacy_tts: bool,
 }
 
 #[derive(Serialize)]
@@ -83,15 +78,13 @@ async fn get_providers(State(st): State<AppState>) -> Json<Vec<Provider>> {
     if let Some(key) = &st.elevenlabs_key {
         out.push(elevenlabs_provider(&st.client, key).await);
     }
-    out.push(kitten_provider(&st.client, &st.tts_url).await);
+    out.push(kitten_provider().await);
     Json(out)
 }
 
-/// Live-probe for Kitten-TTS voices. Since P2 the list is served locally from
-/// `~/.cache/le-souffleur/kitten-tts-2-mini/config.json`; the sidecar probe is
-/// only a fallback (e.g. when the model cache is incomplete).
-async fn kitten_provider(client: &reqwest::Client, tts_url: &str) -> Provider {
-    let mut voices: Vec<ProviderVoice> = tts::kitten::voices()
+/// The Kitten voice list, served from the local model cache.
+async fn kitten_provider() -> Provider {
+    let voices: Vec<ProviderVoice> = tts::kitten::voices()
         .map(|vs| {
             vs.iter()
                 .map(|v| ProviderVoice {
@@ -102,26 +95,6 @@ async fn kitten_provider(client: &reqwest::Client, tts_url: &str) -> Provider {
                 .collect()
         })
         .unwrap_or_default();
-    if voices.is_empty() {
-        if let Ok(resp) = client.get(format!("{}/kitten/voices", tts_url)).send().await {
-            if resp.status().is_success() {
-                if let Ok(v) = resp.json::<serde_json::Value>().await {
-                    if let Some(arr) = v.as_array() {
-                        voices = arr
-                            .iter()
-                            .filter_map(|x| {
-                                Some(ProviderVoice {
-                                    id: x.get("id")?.as_str()?.to_string(),
-                                    name: x.get("name")?.as_str()?.to_string(),
-                                    lang: x.get("lang")?.as_str()?.to_string(),
-                                })
-                            })
-                            .collect();
-                    }
-                }
-            }
-        }
-    }
     Provider {
         id: "kitten",
         label: "Kitten-TTS 2 (local)",
@@ -187,12 +160,6 @@ struct ExtractBody {
 }
 
 async fn post_extract(State(st): State<AppState>, Json(body): Json<ExtractBody>) -> Response {
-    // SOUFFLEUR_TTS_LEGACY=1 keeps the A/B: /extract proxies to the Python
-    // sidecar. Since P3 the Rust engine serves it in-process.
-    if st.legacy_tts {
-        return proxy_extract(&st, body).await;
-    }
-
     // Same input precedence as before: text, then html, then url.
     let text = body.text.filter(|t| !t.trim().is_empty());
     let (html, source_url) = if text.is_none() {
@@ -246,51 +213,6 @@ async fn post_extract(State(st): State<AppState>, Json(body): Json<ExtractBody>)
     }
 }
 
-/// Legacy A/B path: forward the sidecar's payload ({text} or {html, source_url}).
-async fn proxy_extract(st: &AppState, body: ExtractBody) -> Response {
-    let payload: Value = if let Some(text) = body.text.filter(|t| !t.trim().is_empty()) {
-        json!({ "text": text })
-    } else if let Some(html) = body.html.filter(|h| !h.trim().is_empty()) {
-        json!({ "html": html, "source_url": body.source_url.unwrap_or_default() })
-    } else if let Some(url) = body.url.filter(|u| !u.trim().is_empty()) {
-        match arxiv::fetch_html(&st.client, &url).await {
-            Ok(html) => json!({ "html": html, "source_url": url }),
-            Err(msg) => {
-                return (
-                    StatusCode::UNPROCESSABLE_ENTITY,
-                    Json(json!({ "detail": msg })),
-                )
-                    .into_response()
-            }
-        }
-    } else {
-        return (
-            StatusCode::UNPROCESSABLE_ENTITY,
-            Json(json!({ "detail": "Provide url, text, or html" })),
-        )
-            .into_response();
-    };
-
-    match st
-        .client
-        .post(format!("{}/extract", st.tts_url))
-        .json(&payload)
-        .send()
-        .await
-    {
-        Ok(resp) => {
-            let status = StatusCode::from_u16(resp.status().as_u16()).unwrap_or(StatusCode::BAD_GATEWAY);
-            let bytes = resp.bytes().await.unwrap_or_default();
-            (status, [(header::CONTENT_TYPE, "application/json")], bytes).into_response()
-        }
-        Err(_) => (
-            StatusCode::BAD_GATEWAY,
-            Json(json!({ "detail": "Extraction service unavailable" })),
-        )
-            .into_response(),
-    }
-}
-
 #[derive(Deserialize)]
 struct SynthBody {
     text: String,
@@ -302,31 +224,8 @@ fn default_voice() -> String {
     "af_heart".to_string()
 }
 
-async fn post_synthesize(State(st): State<AppState>, Json(body): Json<SynthBody>) -> Response {
-    // P2: the Rust engine serves every voice id, `kitten:` ids included.
-    // SOUFFLEUR_TTS_LEGACY=1 forces the sidecar for everything (A/B reference).
-    if !st.legacy_tts {
-        return rust_synthesize(&body.text, &body.voice_id).await;
-    }
-
-    match st
-        .client
-        .post(format!("{}/synthesize", st.tts_url))
-        .json(&json!({ "text": body.text, "voice_id": body.voice_id }))
-        .send()
-        .await
-    {
-        Ok(resp) => {
-            let status = StatusCode::from_u16(resp.status().as_u16()).unwrap_or(StatusCode::BAD_GATEWAY);
-            let bytes = resp.bytes().await.unwrap_or_default();
-            (status, [(header::CONTENT_TYPE, "audio/wav")], bytes).into_response()
-        }
-        Err(_) => (
-            StatusCode::BAD_GATEWAY,
-            Json(json!({ "detail": "TTS service unavailable" })),
-        )
-            .into_response(),
-    }
+async fn post_synthesize(Json(body): Json<SynthBody>) -> Response {
+    rust_synthesize(&body.text, &body.voice_id).await
 }
 
 /// Run the in-process Kokoro engine on a blocking thread and encode the result
@@ -410,48 +309,20 @@ struct SpeakBody {
     voice_id: String,
 }
 
-async fn post_speak(State(st): State<AppState>, Json(body): Json<SpeakBody>) -> Response {
-    // P2: `kitten:` ids are served in-process; anything else keeps the
-    // sidecar's /synthesize_text route (unless legacy mode, where /synthesize
-    // already proxies everything).
-    if !st.legacy_tts && body.voice_id.starts_with("kitten:") {
-        return rust_synthesize(&body.text, &body.voice_id).await;
-    }
-    match st
-        .client
-        .post(format!("{}/synthesize_text", st.tts_url))
-        .json(&json!({ "text": body.text, "voice_id": body.voice_id }))
-        .send()
-        .await
-    {
-        Ok(resp) => {
-            let status = StatusCode::from_u16(resp.status().as_u16()).unwrap_or(StatusCode::BAD_GATEWAY);
-            let bytes = resp.bytes().await.unwrap_or_default();
-            (status, [(header::CONTENT_TYPE, "audio/wav")], bytes).into_response()
-        }
-        Err(_) => (
-            StatusCode::BAD_GATEWAY,
-            Json(json!({ "detail": "TTS service unavailable" })),
-        )
-            .into_response(),
-    }
+async fn post_speak(Json(body): Json<SpeakBody>) -> Response {
+    rust_synthesize(&body.text, &body.voice_id).await
 }
 
 #[tokio::main]
 async fn main() {
-    let tts_url =
-        env::var("SOUFFLEUR_TTS_URL").unwrap_or_else(|_| "http://127.0.0.1:8001".to_string());
     let frontend_dir =
         env::var("SOUFFLEUR_FRONTEND").unwrap_or_else(|_| "../frontend".to_string());
     let port = env::var("SOUFFLEUR_PORT").unwrap_or_else(|_| "8000".to_string());
     let elevenlabs_key = env::var("ELEVENLABS_API_KEY")
         .ok()
         .filter(|k| !k.trim().is_empty());
-    let legacy_tts = env::var("SOUFFLEUR_TTS_LEGACY")
-        .map(|v| v.trim() == "1")
-        .unwrap_or(false);
 
-    let state = AppState { client: reqwest::Client::new(), tts_url, elevenlabs_key, legacy_tts };
+    let state = AppState { client: reqwest::Client::new(), elevenlabs_key };
 
     let app = Router::new()
         .route("/voices", get(get_voices))

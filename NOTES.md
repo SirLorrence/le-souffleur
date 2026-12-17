@@ -137,3 +137,34 @@ uncommitted loudness-normalisation change in `server/src/tts/mod.rs`
 run, and a separate commit `cec7877` ("share one ORT environment between
 engines") landed mid-run. Neither is part of P3; the P3 commit contains only
 `Cargo.toml`, `Cargo.lock`, `main.rs`, `extract.rs`, `segment.rs`.
+
+## P4: the Python sidecar is deleted (2026-12-17)
+
+- The Python path is gone from the tree. `git rm -r backend` removed the
+  FastAPI sidecar; the project is one Rust binary on port 8000. To recover the
+  Python path, use git history: `git show <pre-P4-commit>:backend/` or check
+  out the commit before the P4 deletion commit.
+- `server/src/main.rs`: removed the `legacy_tts` flag, the `SOUFFLEUR_TTS_URL`
+  and `SOUFFLEUR_TTS_LEGACY` env reads, `proxy_extract`, and every legacy
+  branch in /extract, /synthesize, /speak. The in-process path is the only
+  path. `reqwest::Client` stays: arxiv.rs and the ElevenLabs proxy still use
+  it.
+- `dev.sh` now starts only the Rust server. `.gitignore`: dropped the Python
+  lines (`backend/.venv/`, `__pycache__/`, `*.pyc`, `.pytest_cache/`).
+- README.md, docs/architecture.md rewritten; docs/DAEMON.md sidecar wording
+  fixed. New README section "Download the models" with the exact download
+  commands.
+- Deviation 1: the README "Environment variables" bullet for
+  `SOUFFLEUR_KITTEN_MODEL` previously said the program downloads the model on
+  first use. The Rust server does not auto-download, so the bullet now points
+  to the "Download the models" section instead.
+- Deviation 2: the `.gitignore` removal went slightly beyond the brief: the
+  `__pycache__/`, `*.pyc`, and `.pytest_cache/` lines were removed too, since
+  no Python remains in the tree.
+- Note: a few Rust source comments (server/src/extract.rs, segment.rs) still
+  say "port of backend/app/*.py". They describe the origin of the port and are
+  kept as history.
+- Historical entries above this section (P2/P3 logs) and `docs/plans/` still
+  mention the sidecar; they are records of past states and were left as written.
+  One comment in `frontend/js/tts/kitten-server.js` also mentions the sidecar;
+  the execution rules forbid changes under frontend/, so it stays.

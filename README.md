@@ -7,29 +7,28 @@ session only. The program has no accounts and no cloud service.
 
 ## How the program works
 
-The Rust server runs on port 8000. The Rust server shows the frontend files. The
-Rust server sends your request to the Python program on port 8001. The Python
-program extracts the text from the web page. The Python program uses trafilatura
-and pysbd for this work. The Python program makes the speech with the Kokoro TTS
-program or the Kitten TTS program. The voice you select makes the program choose
-the engine. Read [docs/architecture.md](docs/architecture.md) for the full
-architecture.
+One Rust program does all the work. It runs on port 8000. It serves the frontend
+files. It extracts the text from the web page. It makes the speech with the
+Kokoro engine and the Kitten engine, both in the same program. The voice you
+select makes the program choose the engine. Read
+[docs/architecture.md](docs/architecture.md) for the full architecture.
 
 ## Engines
 
 The voice picker shows a group for every engine that you can use. The program
 shows only the groups that are available on your computer.
 
-- **Kokoro (local server)**: the Python program makes the speech on your
-  computer. This group is available when the server runs.
-- **Kitten-TTS 2 (local)**: the Python program makes the speech with the Kitten
-  TTS program. This group is available when the server runs. The program uses
-  the CPU for this engine; it does not use the GPU. The tiny Kitten models are
-  Apache-2.0. The mini model speaks 16 languages, including French.
+- **Kokoro**: the Rust server makes the speech with the Kokoro engine, in the
+  same process. This group is available when the server runs.
+- **Kitten-TTS 2**: the Rust server makes the speech with the Kitten engine, in
+  the same process. This group is available when the model files are on your
+  computer (see "Download the models"). The program uses the CPU for this
+  engine; it does not use the GPU. The tiny Kitten models are Apache-2.0. The
+  mini model speaks 16 languages, including French.
 - **System voices**: your operating system makes the speech. This group is
-  available in a browser when your system has a speech program. Install
-  espeak-ng and speech-dispatcher if the group is empty. Word highlight follows
-  the system speech.
+  available in a browser when your system has a speech program. The Rust build
+  bundles espeak-ng, so no system speech package is required. Word highlight
+  follows the system speech.
 - **Kokoro (in browser)**: the browser makes the speech with WebGPU. This group
   is available in Chrome or Chromium when WebGPU works.
 - **ElevenLabs (cloud)**: a cloud service makes the speech. The program shows
@@ -45,8 +44,8 @@ shows only the groups that are available on your computer.
 - `SOUFFLEUR_KITTEN_MODEL`: the Kitten model that the program loads. Optional.
   The default is `KittenML/kitten-tts-2-mini`. The tiny family models are
   `KittenML/kitten-tts-2-pico`, `KittenML/kitten-tts-2-nano`, and
-  `KittenML/kitten-tts-2-mini`. The program downloads the model the first time
-  that you use a Kitten voice.
+  `KittenML/kitten-tts-2-mini`. Download the model files as shown in the next
+  section.
 
 ## Read the selection in any app
 
@@ -55,65 +54,50 @@ application. See [docs/DAEMON.md](docs/DAEMON.md).
 
 ## What you must install
 
-- [uv](https://docs.astral.sh/uv/): this program makes the Python 3.12 virtual
-  environment. uv can install Python 3.12 itself.
 - A Rust toolchain ([rustup](https://rustup.rs)).
-- espeak-ng: the speech programs use this program to make speech.
 - Node.js: you need Node.js only for the frontend tests.
 - wl-clipboard and PipeWire: you need these two programs only for the hotkey
   program. See [docs/DAEMON.md](docs/DAEMON.md).
 - An NVIDIA GPU: this part is optional. The program works on a CPU. CPU speed is
   faster than real time.
 
-## Set up the Python program
+The build bundles espeak-ng, so no system speech package is required.
 
-The Python program must use Python 3.12. A system Python that is newer than 3.12
-can lack the PyTorch and Kokoro wheels. The uv program makes the Python 3.12
-virtual environment.
+## Download the models
 
-```bash
-sudo pacman -S espeak-ng       # Arch or CachyOS
-sudo apt install espeak-ng     # Debian or Ubuntu
-```
-
-Do these steps in order:
+The Kokoro engine needs the ONNX model files. The Kitten engine needs the Kitten
+model files. Download them once:
 
 ```bash
-cd backend
-uv venv --python 3.12 .venv
-uv pip install --python .venv/bin/python torch --index-url https://download.pytorch.org/whl/cu128
-uv pip install --python .venv/bin/python kokoro soundfile fastapi "uvicorn[standard]" \
-    trafilatura readability-lxml lxml pysbd "transformers<5" kittenml pytest
+mkdir -p ~/.cache/le-souffleur/kitten-tts-2-mini/g2p && cd ~/.cache/le-souffleur
+curl -LO https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.0/kokoro-v1.0.onnx
+curl -LO https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.0/voices-v1.0.bin
+cd kitten-tts-2-mini
+base=https://huggingface.co/KittenML/kitten-tts-2-mini/resolve/main
+for f in config.json vocab.json kitten_tts_2_mini.onnx g2p/cmu_misaki_us.json; do
+  curl -L -o "$f" "$base/$f"
+done
+for lang in en de es it pt ru hi da fi ja ko nl sv sw tr fr; do
+  curl -L -o "voices_$lang.npz" "$base/voices_$lang.npz"
+done
 ```
 
-Use the `cu128` torch line if you have an RTX 50-series GPU. Use the `cu124` line
-if you have an older NVIDIA GPU:
-`--index-url https://download.pytorch.org/whl/cu124`.
-If you do not have an NVIDIA GPU, remove the `--index-url …` part from the
-torch line. The program then uses the CPU build of PyTorch.
+Without these files the engines do not start; the server stays up and the picker
+hides the engine.
 
-You must install a transformers version that is lower than 5. transformers
-version 5 needs symbols from torch 2.7 or newer. If you use transformers 5 with
-torch 2.6, the Kokoro program does not start.
+Sizes: kokoro-v1.0.onnx is about 311 MB, voices-v1.0.bin is about 27 MB, and
+the Kitten files are about 90 MB for the graph plus the voices.
 
-The first time that you use the /synthesize function, the Kokoro program
-downloads the model. The model is about 300 MB. The program puts the model in
-the Hugging Face cache. The first sentence after a cold start is slow. The other
-sentences come fast.
-
-The first time that you use a Kitten voice, the program downloads the Kitten
-model. The mini model is about 89 MB. The first English sentence also needs the
-`en-core-web-sm` spaCy model. The misaki program gets this model with the uv
-program. This step needs a network connection. Do it once.
+The first sentence after a cold start is slow. The other sentences come fast.
 
 ## Run the program
 
 ```bash
-./dev.sh        # starts the Python sidecar (:8001) and the Rust server (:8000)
+./dev.sh        # starts the Rust server on port 8000
 ```
 
-The command starts the Python program on port 8001 and the Rust server on port
-8000.
+The command starts one program: the Rust server. It serves the frontend, does
+the extraction, and makes the speech, all on port 8000.
 
 Open this address in your browser: http://localhost:8000
 
@@ -145,19 +129,6 @@ content security policy blocks remote imports.
 
 ## Tests
 
-Do not run the tests with real Kokoro synthesis:
-
-```bash
-cd backend && .venv/bin/pytest                  # python (skips integration)
-```
-
-Run the tests with real synthesis. These tests are slow. The tests download the
-Kokoro model and the Kitten model:
-
-```bash
-cd backend && .venv/bin/pytest -m integration   # real Kokoro and Kitten synthesis
-```
-
 Run the Rust tests:
 
 ```bash
@@ -178,8 +149,8 @@ node --test 'frontend/test/**/*.test.js'         # frontend pure logic
 - [Kitten-TTS 2](https://github.com/KittenML/KittenTTS): KittenML makes this
   TTS program. The tiny models use the Apache-2.0 license. The model pages are
   on [Hugging Face](https://huggingface.co/KittenML).
-- [espeak-ng](https://github.com/espeak-ng/espeak-ng): the system speech program
-  uses this program. The license is GPL-3.0.
+- [espeak-ng](https://github.com/espeak-ng/espeak-ng): the build bundles this
+  program. The license is GPL-3.0.
 
 ## License
 
