@@ -76,12 +76,13 @@ cargo build --release --features cuda
 SOUFFLEUR_DEVICE=cuda ./dev.sh
 ```
 
-`SOUFFLEUR_DEVICE` accepts `cpu` (the default, also used when the variable is
-unset) or `cuda`; any other value logs a warning and uses the CPU. On a shared
-gpu the CUDA provider may fail to initialise when free VRAM is too small; the
-synthesis request then fails with an engine error rather than silently falling
-back, so unset `SOUFFLEUR_DEVICE` (or set it to `cpu`) to go back to CPU. No
-speedups are measured yet; do not assume any.
+Two failure modes are known. If cuDNN 9 is missing, every synthesis fails with a
+`libcudnn.so` error; the fix is `pacman -S cudnn` (Debian: `libcudnn9`), not a
+code change. If free VRAM is too small, the CUDA provider fails to allocate; the
+request fails with an engine error rather than silently falling back. In both
+cases the server keeps running; unset `SOUFFLEUR_DEVICE` (or set it to `cpu`) to
+go back to CPU. This machine has CUDA 13.5 and no cuDNN, so the CUDA path is
+untested end to end. No speedups are measured; do not assume any.
 
 ## Download the models
 
