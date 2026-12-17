@@ -1,0 +1,12 @@
+[package]
+name = "souffleur-extract"
+version = "0.1.0"
+edition = "2021"
+description = "Article extraction pipeline (readability + sentence segmentation), portable to wasm32"
+
+[dependencies]
+dom_smoothie = "0.20"
+sentencex = "0.1"
+regex = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"

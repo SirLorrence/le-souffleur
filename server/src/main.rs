@@ -12,8 +12,6 @@ use serde_json::json;
 use tower_http::services::ServeDir;
 
 mod arxiv;
-mod extract;
-mod segment;
 mod tts;
 
 #[derive(Clone)]
@@ -193,13 +191,25 @@ async fn post_extract(State(st): State<AppState>, Json(body): Json<ExtractBody>)
     }
 
     // Readability + segmentation is CPU-bound; keep it off the async runtime.
+    // Input precedence (text wins over html) is already resolved above.
     let extracted = tokio::task::spawn_blocking(move || {
-        extract::extract(text.as_deref(), html.as_deref(), source_url.as_deref())
+        if let Some(t) = text {
+            souffleur_extract::extract_text(&t)
+        } else {
+            souffleur_extract::extract_html(html.as_deref().unwrap_or(""), source_url.as_deref())
+        }
     })
     .await;
 
     match extracted {
-        Ok(Ok(value)) => Json(value).into_response(),
+        Ok(Ok(json_str)) => match serde_json::from_str::<serde_json::Value>(&json_str) {
+            Ok(value) => Json(value).into_response(),
+            Err(e) => (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({ "detail": format!("Extraction JSON invalid: {e}") })),
+            )
+                .into_response(),
+        },
         Ok(Err(detail)) => (
             StatusCode::UNPROCESSABLE_ENTITY,
             Json(json!({ "detail": detail })),

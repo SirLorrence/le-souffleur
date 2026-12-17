@@ -206,25 +206,15 @@ fn extract_from_html(html: &str, source_url: Option<&str>) -> Result<Value, Stri
     Ok(result(title, &markdown))
 }
 
-/// Entry point for POST /extract. Mirrors the Python `extract()`: non-empty
-/// `text` wins, then non-empty `html`. Returns the response body on success or
-/// the 422 `detail` message on failure.
-pub fn extract(
-    text: Option<&str>,
-    html: Option<&str>,
-    source_url: Option<&str>,
-) -> Result<Value, String> {
-    if let Some(text) = text {
-        if !text.trim().is_empty() {
-            return Ok(extract_from_text(text));
-        }
-    }
-    if let Some(html) = html {
-        if !html.trim().is_empty() {
-            return extract_from_html(html, source_url);
-        }
-    }
-    Err("Provide url, text, or html".to_string())
+/// HTML path for POST /extract: returns the same JSON the HTTP endpoint
+/// produces (`{title, language, segments, outline}`), serialized to a string.
+pub fn extract_html(html: &str, source_url: Option<&str>) -> Result<String, String> {
+    extract_from_html(html, source_url).map(|v| v.to_string())
+}
+
+/// Plain-text path for POST /extract: same JSON shape as the HTTP endpoint.
+pub fn extract_text(text: &str) -> Result<String, String> {
+    Ok(extract_from_text(text).to_string())
 }
 
 #[cfg(test)]

@@ -1,5 +1,8 @@
 # Rust
-server/target/
+/target/
+
+# wasm-pack build output
+/wasm/pkg/
 
 # Brainstorm scratch
 .superpowers/

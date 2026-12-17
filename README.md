@@ -163,10 +163,11 @@ content security policy blocks remote imports.
 
 ## Tests
 
-Run the Rust tests:
+Run the Rust tests (workspace: server + shared extraction library + wasm
+bindings):
 
 ```bash
-cd server && cargo test                          # rust
+cargo test                                 # rust
 ```
 
 Run the frontend tests:
@@ -174,6 +175,24 @@ Run the frontend tests:
 ```bash
 node --test 'frontend/test/**/*.test.js'         # frontend pure logic
 ```
+
+## WASM build
+
+The article-extraction pipeline (readability + sentence segmentation) lives in
+`crates/souffleur-extract` and compiles to WebAssembly, so the browser can turn
+HTML into the reader's `{title, language, segments, outline}` JSON without a
+server. Build the browser module with [wasm-pack](https://rustwasm.github.io/wasm-pack/):
+
+```bash
+cargo install wasm-pack                        # once
+cd wasm
+wasm-pack build --target web --release          # -> wasm/pkg/ for the browser
+wasm-pack build --target nodejs --release       # for node
+node test/smoke.mjs                              # smoke test (after the nodejs build)
+```
+
+The module exports `extract_html(html, sourceUrl)` and `extract_text(text)`,
+returning the same JSON the server's `POST /extract` endpoint produces.
 
 ## Credits
 

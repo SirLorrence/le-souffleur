@@ -21,6 +21,4 @@ npyz = { version = "0.9", features = ["npz"] }
 hound = "3"
 espeak-rs = "0.1"
 misaki-rs = { version = "0.12", features = ["espeak"] }
-dom_smoothie = "0.20"
-sentencex = "0.1"
-regex = "1"
+souffleur-extract = { path = "../crates/souffleur-extract" }

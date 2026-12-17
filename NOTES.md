@@ -202,3 +202,43 @@ engines") landed mid-run. Neither is part of P3; the P3 commit contains only
   listening on 8000/8001 (left over from an earlier session) were terminated
   by the P5 cleanup `pkill -f souffleur-server`. ollama (port 11434) and
   llama-server (port 42689) processes were checked and are untouched.
+
+## WASM extraction crate (2026-12-17, branch `wasm`)
+
+Plan: docs/plans/2026-12-17-wasm.md — executed in full. Deviations and notes:
+
+1. The `wasm` crate exports TWO functions (`extract_html` + `extract_text`),
+   where the plan's layout section said "one function". The plan's own step 5
+   requires the smoke test to assert "a plain-text path works", and the server
+   has a text path (pasted text wins over html in `post_extract`), so both
+   entry points are exported from both the library crate and the wasm bindings.
+2. `server/Cargo.lock` was deleted; the workspace lockfile is now the root
+   `Cargo.lock` (committed). `.gitignore` changed `server/target/` to
+   `/target/` (the workspace shares one target dir) and adds `/wasm/pkg/`.
+3. `server/Cargo.toml` dropped `dom_smoothie`, `sentencex`, and `regex`
+   (they moved to `crates/souffleur-extract`); it gained
+   `souffleur-extract = { path = "../crates/souffleur-extract" }`.
+4. `server/src/main.rs`: `mod extract; mod segment;` removed; `post_extract`
+   now calls `souffleur_extract::extract_text` / `extract_html`. The library
+   returns the JSON as a String; main.rs parses it back into a `serde_json`
+   Value for the `Json` response, so the HTTP response bytes are unchanged
+   (spot-checked text path, html path, and the 422 "Provide url, text, or
+   html" error on a scratch port 8123).
+5. The old combined `extract(text, html, source_url)` entry point was replaced
+   by the two explicit functions (hard rule 7: minimal public API). The
+   "Provide url, text, or html" guard lived in `main.rs` already and is
+   untouched, so behavior is preserved.
+6. Pre-existing behavior observation (NOT introduced here, preserved as is):
+   dom_smoothie's Markdown mode escapes square brackets (`[12]` becomes
+   `\[12\]`), so `strip_citations` does not remove citation markers that
+   arrive escaped from HTML extraction. The smoke test therefore does not
+   assert citation stripping on the HTML path (it does exercise the pipeline
+   end to end).
+
+Verification: `cargo test` at the workspace root — 24 tests green (6 in
+souffleur-extract, 18 in server), same count as before the refactor.
+`cargo build -p souffleur-wasm --target wasm32-unknown-unknown --release`
+succeeds (dom_smoothie 0.20 and sentencex 0.1 both compile for wasm32; no
+stubbing or forking needed). wasm-pack 0.15.2 (`cargo install wasm-pack`)
+built `--target web` and `--target nodejs` into `wasm/pkg/`;
+`node wasm/test/smoke.mjs` prints OK.
