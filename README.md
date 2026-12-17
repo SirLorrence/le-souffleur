@@ -26,7 +26,9 @@ shows only the groups that are available on your computer.
   the CPU for this engine; it does not use the GPU. The tiny Kitten models are
   Apache-2.0. The mini model speaks 16 languages, including French.
 - **System voices**: your operating system makes the speech. This group is
-  always available in a browser. Word highlight follows the system speech.
+  available in a browser when your system has a speech program. Install
+  espeak-ng and speech-dispatcher if the group is empty. Word highlight follows
+  the system speech.
 - **Kokoro (in browser)**: the browser makes the speech with WebGPU. This group
   is available in Chrome or Chromium when WebGPU works.
 - **ElevenLabs (cloud)**: a cloud service makes the speech. The program shows
@@ -57,6 +59,8 @@ application. See [docs/DAEMON.md](docs/DAEMON.md).
 - A Rust toolchain ([rustup](https://rustup.rs)).
 - espeak-ng: the speech programs use this program to make speech.
 - Node.js: you need Node.js only for the frontend tests.
+- wl-clipboard and PipeWire: you need these two programs only for the hotkey
+  program. See [docs/DAEMON.md](docs/DAEMON.md).
 - An NVIDIA GPU: this part is optional. The program works on a CPU. CPU speed is
   faster than real time.
 
@@ -67,7 +71,8 @@ can lack the PyTorch and Kokoro wheels. The uv program makes the Python 3.12
 virtual environment.
 
 ```bash
-sudo apt install espeak-ng
+sudo pacman -S espeak-ng       # Arch or CachyOS
+sudo apt install espeak-ng     # Debian or Ubuntu
 ```
 
 Do these steps in order:
@@ -75,12 +80,15 @@ Do these steps in order:
 ```bash
 cd backend
 uv venv --python 3.12 .venv
-uv pip install --python .venv/bin/python torch --index-url https://download.pytorch.org/whl/cu124
+uv pip install --python .venv/bin/python torch --index-url https://download.pytorch.org/whl/cu128
 uv pip install --python .venv/bin/python kokoro soundfile fastapi "uvicorn[standard]" \
     trafilatura readability-lxml lxml pysbd "transformers<5" kittenml pytest
 ```
 
-If you do not have an NVIDIA GPU, remove the `--index-url …/cu124` part from the
+Use the `cu128` torch line if you have an RTX 50-series GPU. Use the `cu124` line
+if you have an older NVIDIA GPU:
+`--index-url https://download.pytorch.org/whl/cu124`.
+If you do not have an NVIDIA GPU, remove the `--index-url …` part from the
 torch line. The program then uses the CPU build of PyTorch.
 
 You must install a transformers version that is lower than 5. transformers
@@ -142,11 +150,11 @@ Do not run the tests with real Kokoro synthesis:
 cd backend && .venv/bin/pytest                  # python (skips integration)
 ```
 
-Run the tests with real Kokoro synthesis. This test is slow. This test downloads
-the model:
+Run the tests with real synthesis. These tests are slow. The tests download the
+Kokoro model and the Kitten model:
 
 ```bash
-cd backend && .venv/bin/pytest -m integration   # real Kokoro synthesis
+cd backend && .venv/bin/pytest -m integration   # real Kokoro and Kitten synthesis
 ```
 
 Run the Rust tests:
