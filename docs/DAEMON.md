@@ -36,8 +36,23 @@ System Settings → Keyboard → Shortcuts → **Add New…** → *Command or Sc
 souffleur-speak                 # primary selection (default)
 souffleur-speak --clip          # the clipboard instead
 souffleur-speak --voice af_bella
+souffleur-speak --voice kitten:eleanor-en
 souffleur-speak --server http://127.0.0.1:8000
 ```
+
+## Kitten-TTS 2 voices
+Kitten voices use the form `kitten:<key>-<language>`, for example
+`kitten:eleanor-en` or `kitten:camille-fr`. The sidecar loads 118 Kitten voices
+across 16 languages (the tiny family, CPU/ONNX — no GPU needed). To load a
+different tier instead of the default mini, set the environment variable for the
+server:
+
+```bash
+SOUFFLEUR_KITTEN_MODEL=KittenML/kitten-tts-2-nano ./dev.sh
+```
+
+Tiny family sizes on disk: pico 14 MB, nano 24 MB, mini 89 MB. All three are
+Apache-2.0.
 
 ## Troubleshooting
 - **"nothing selected"** → `wl-clipboard` missing, or the app doesn't expose the primary
