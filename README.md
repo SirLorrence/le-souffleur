@@ -49,14 +49,27 @@ The Kitten files are about 90 MB for the graph plus the voices.
 
 The first sentence after a cold start is slow. The other sentences are fast.
 
-### Build and run
+### Install
 
 ```bash
-./dev.sh        # builds and starts the Rust server on port 8000
+./install.sh
 ```
 
-The command starts one program. It serves the frontend, extracts the text, and
-makes the speech, all on port 8000.
+The installer asks what you want:
+
+- the Rust server (extraction + Kokoro + Kitten in-process),
+- `souffleur-speak`, the hotkey helper that reads the current selection,
+- `souffleur-tray`, a tray icon for voice, speed and on/off,
+- the browser extension build,
+- an optional model download, and
+- an optional systemd user service so the server starts at login.
+
+It installs the binaries in `~/.local/bin` and saves your default voice and
+speed to `~/.config/souffleur/config.toml`.
+
+For development, `./dev.sh` builds the server and starts it on port 8000. Note
+that `./dev.sh` fails with "address already in use" while the systemd user
+service holds port 8000; run `systemctl --user stop souffleur-server` first.
 
 Open this address in your browser: http://localhost:8000
 
@@ -68,18 +81,24 @@ Open this address in your browser: http://localhost:8000
    the sentence and the word it reads now.
 4. To read text from any other application, use the `souffleur-speak` hotkey
    program. See [docs/DAEMON.md](docs/DAEMON.md).
+5. The tray icon (`souffleur-tray`) shows whether le souffleur is enabled
+   (green dot) or disabled (red dot). Click it to toggle, or open the menu for
+   the voice, the speed, or a one-off read of the current selection. The same
+   settings live in `~/.config/souffleur/config.toml`; `souffleur config`
+   edits them from a terminal.
 
 ### The Chrome extension
 
 The extension is a Manifest-V3 side panel. The extension reads the page that
 you are looking at. You do not paste text into the program. The extension
-talks to the local program. You must run `./dev.sh` before you use the
-extension.
+talks to the local program, so the server must be running
+(`./dev.sh` or the systemd user service).
 
-Copy the frontend files to the extension directory:
+The build script copies the frontend modules and the vendored WASM build into
+`extension/lib/`:
 
 ```bash
-extension/build.sh     # copy the shared reader modules into extension/lib/
+extension/build.sh
 ```
 
 Do these steps in Chrome:
@@ -90,9 +109,19 @@ Do these steps in Chrome:
 4. Select the `extension/` directory.
 5. Select the le souffleur icon on the toolbar of a web page. The side panel
    opens.
-6. Select "▶ Read this page".
+6. Select "▶ Read inline" to hear the page aloud with the current sentence
+   and word highlighted on the page itself, or "Clean page" for the plain
+   reader view.
+7. Or right-click a selection and choose **Read this with le souffleur** to
+   hear just that selection. The panel opens and reads it inline.
 
-If you change a frontend JavaScript file, run `extension/build.sh` again. The
+The inline mode highlights the word on the live page with the CSS Custom
+Highlight API; nothing is injected into the page's DOM except one `<style>`
+element. Synthesis still needs the server; the article extraction itself
+works offline via the vendored WASM build (`extractLocal`).
+
+If you change a frontend JavaScript file, run `extension/build.sh` again, and
+reload the extension in `chrome://extensions`. The
 extension cannot load the in-browser Kokoro engine. The Manifest-V3 content
 security policy blocks remote imports.
 
@@ -196,6 +225,14 @@ node test/smoke.mjs                              # smoke test (after the nodejs 
 
 The module exports `extract_html(html, sourceUrl)` and `extract_text(text)`.
 It returns the same JSON as the server `POST /extract` endpoint.
+
+`wasm/build.sh` rebuilds the crate and vendors the output into
+`frontend/vendor/souffleur-wasm/`. `extension/build.sh` copies it into the
+extension. The frontend loads it through `frontend/js/extract-wasm.js`
+(`extractLocal`): the extension extracts the article client-side, and the web
+app falls back to it when the server is unreachable (text/HTML input only;
+fetching a URL still needs the server). The vendored build is committed, so
+you only need wasm-pack when extraction itself changes.
 
 ## Credits
 

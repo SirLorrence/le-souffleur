@@ -1,26 +1,95 @@
-# souffleur-speak — read the selection in any application
+# souffleur-speak and souffleur-tray — the desktop half
 
 `souffleur-speak` reads the primary selection (the text that you highlighted;
-nothing is copied, the clipboard is untouched), sends it to the local server,
-and plays the audio through PipeWire. If you press the hotkey while it is
-speaking, playback stops.
+the clipboard is untouched), sends it to the local server, and plays the audio
+through PipeWire. If you press the hotkey while it is speaking, playback stops.
+
+`souffleur-tray` puts le souffleur in the system tray (COSMIC status area, or
+the KDE system tray): an enable/disable toggle (green/red dot), a voice menu,
+a speed menu, and a one-off "Read selection".
+
+Both read `~/.config/souffleur/config.toml`; `souffleur config` edits it from
+a terminal. The installer (`./install.sh`) sets all of this up; the manual
+steps below are for reference.
 
 ## What you need
 
 - COSMIC or KDE Plasma on Wayland
 - `wl-clipboard`: `sudo pacman -S wl-clipboard`
 - PipeWire with `pw-play` (package `pipewire-audio` on Arch)
-- The le souffleur server running (`./dev.sh`)
+- The le souffleur server running (the systemd user service, or `./dev.sh`)
 
-## Build and install
+## Install
+
+The recommended way is the installer at the repository root:
 
 ```bash
-cd server && cargo build --release --bin souffleur-speak
+./install.sh
+```
+
+It builds the binaries, installs `souffleur`, `souffleur-speak` and
+`souffleur-tray` into `~/.local/bin`, lets you pick a default voice and
+speed, and — optionally — installs a systemd user unit
+(`souffleur-server.service`) that starts the server at login.
+
+By hand instead:
+
+```bash
+cargo build --release            # workspace root; binaries land in target/release/
 mkdir -p ~/.local/bin
-cp target/release/souffleur-speak ~/.local/bin/
+cp target/release/souffleur-speak target/release/souffleur-tray target/release/souffleur ~/.local/bin/
 ```
 
 Make sure `~/.local/bin` is on your `PATH`.
+
+## The config file
+
+`~/.config/souffleur/config.toml`:
+
+```toml
+voice_id = "kitten:otis-en"   # or e.g. "af_heart" for Kokoro; "kitten:" prefix routes to Kitten
+speed = 1.0                   # 0.75 – 2.0; sent to the synthesizer, not the player
+enabled = true                # false: hotkey and tray "Read selection" do nothing
+```
+
+Change it with `souffleur config` (interactive picker fed by `/tts/providers`)
+or with the tray menu. Kitten voice ids need the `kitten:` prefix; plain ids
+route to Kokoro. The file is re-read on every run, so edits take effect on the
+next read.
+
+## The tray
+
+`souffleur-tray` shows a dot in the status area: green = le souffleur is
+enabled, red = disabled. Click it to open the menu:
+
+- **Enabled / Disabled** — the master switch. Disabled means the hotkey and
+  "Read selection" do nothing. The icon flips immediately.
+- **Voice / Speed** — the same settings as `souffleur config`.
+- **Read selection** — same as the hotkey.
+- **Quit** — exits the tray.
+
+While the daemon is synthesizing, the tray briefly shows a refresh icon and
+"le souffleur — buffering…" (it polls `$XDG_RUNTIME_DIR/souffleur-speak.state`).
+
+The tray starts with the desktop via `~/.config/autostart/souffleur-tray.desktop`
+(written by the installer). On COSMIC the status-area applet must be in the
+panel; it is by default.
+
+## The server as a systemd user service
+
+The installer can write `~/.config/systemd/user/souffleur-server.service` and
+enable it. Check it with:
+
+```bash
+systemctl --user status souffleur-server
+journalctl --user -u souffleur-server -f
+```
+
+Port 8000 is exclusive: stop the service before running `./dev.sh`, or the
+dev server dies with `AddrInUse` (this was the cause of the first failed
+start after install). Likewise, a stale manual server makes the service fail
+with `start-limit-hit`. `systemctl --user reset-failed souffleur-server`
+clears that.
 
 ## COSMIC hotkey
 
@@ -67,8 +136,12 @@ souffleur-speak                 # primary selection (default)
 souffleur-speak --clip          # the clipboard instead
 souffleur-speak --voice af_bella
 souffleur-speak --voice kitten:eleanor-en
+souffleur-speak --speed 1.5     # overrides config.toml speed
 souffleur-speak --server http://127.0.0.1:8000
 ```
+
+With no `--voice`/`--speed`, the values come from `config.toml`
+(`souffleur config` or the tray change them).
 
 ## Kitten-TTS 2 voices
 
@@ -90,9 +163,21 @@ README.md.
   shortcut. On KDE, `Meta+Alt+S` belongs to "Toggle Screen Reader On and Off"
   by default. Clear that binding first (search for "screen reader" in the
   shortcut list). COSMIC has no such conflict.
+- **The hotkey does nothing, and no error appears.** le souffleur is disabled:
+  the tray shows a red dot (or `enabled = false` in `config.toml`). Enable it
+  in the tray menu.
 - **"nothing selected".** `wl-clipboard` is missing, or the application does
   not expose the primary selection. Try
   `wl-paste --primary --no-newline --type text` in a terminal.
-- **"server unreachable".** `./dev.sh` is not running.
+- **"server unreachable".** The server is not running. Check
+  `systemctl --user status souffleur-server`, or start `./dev.sh` (stop the
+  service first).
+- **"server said 422 Unprocessable Entity".** The configured voice id is not
+  known to the server — e.g. a Kitten voice without the `kitten:` prefix.
+  Re-pick the voice with `souffleur config` or the tray.
 - **No sound, and no error.** Check `pw-play` on its own:
   `ffmpeg -f lavfi -i sine=frequency=440:duration=1 -f wav - | pw-play -`
+- **The tray icon is missing.** On COSMIC the status-area applet must be in the
+  panel (it is by default). On KDE the icon lives in the system tray. Idle and
+  disabled states draw their own dot, so no theme icons are needed; only the
+  brief "buffering" state uses the themed `view-refresh` icon.

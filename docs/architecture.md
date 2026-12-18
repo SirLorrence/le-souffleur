@@ -1,9 +1,9 @@
 # Architecture
 
-le souffleur has one program and one helper. The Rust program does all the
-work: it serves the frontend, it extracts the text, and it makes the speech.
-The browser shows the text. The helper program reads your selection in other
-applications.
+le souffleur has one program, a hotkey helper, and a tray icon. The Rust
+program does all the work: it serves the frontend, it extracts the text, and
+it makes the speech. The browser shows the text. The helper program reads your
+selection in other applications; the tray toggles and tunes it.
 
 The project has two languages: Rust and JavaScript.
 
@@ -20,9 +20,15 @@ flowchart LR
         KOK["Kokoro engine<br/>(in process)"]
         KIT["Kitten engine<br/>(in process)"]
         SPK["souffleur-speak<br/>(hotkey helper)"]
+        TRAY["souffleur-tray<br/>(status icon)"]
+        STATE["$XDG_RUNTIME_DIR/<br/>souffleur-speak.state"]
         SRV --- KOK
         SRV --- KIT
         SPK -->|POST /speak| SRV
+        SPK -->|writes buffering/speaking| STATE
+        TRAY -->|polls every 200 ms| STATE
+        TRAY -->|reads / writes| CFG["~/.config/souffleur/config.toml"]
+        SPK -->|reads| CFG
     end
 
     subgraph remote["Cloud (optional)"]
@@ -49,6 +55,11 @@ and the in-browser Kokoro path never leave the browser at all.
 | `server/` | Rust (axum) | Serves the frontend files. Extracts text in-process. Makes speech with the Kokoro and Kitten engines in-process. Aggregates the engine list at `/tts/providers`. Proxies ElevenLabs at `/tts/elevenlabs`. |
 | `extension/` | JavaScript (Manifest-V3) | The Chrome side panel. It wraps the same frontend modules. `extension/build.sh` copies the shared modules into `extension/lib/`. |
 | `server/src/bin/souffleur-speak.rs` | Rust | The helper program. It reads the primary selection and plays speech. See [DAEMON.md](DAEMON.md). |
+| `server/src/bin/souffleur.rs` | Rust | The `souffleur` CLI: `souffleur config` (voice/speed picker) and `souffleur install` (the install wizard). |
+| `server/src/bin/souffleur-tray.rs` | Rust | The tray icon (StatusNotifierItem via ksni). Voice/speed menu, enable toggle, buffering indicator. |
+| `server/src/config.rs` | Rust | Shared `~/.config/souffleur/config.toml` (`voice_id`, `speed`, `enabled`) for the CLI, daemon and tray. |
+| `server/src/state.rs` | Rust | The ephemeral `$XDG_RUNTIME_DIR/souffleur-speak.state` file (`buffering` / `speaking` / absent) shared between daemon and tray. |
+| `crates/souffleur-extract/`, `wasm/` | Rust | The extraction pipeline, native crate plus a wasm-pack wrapper. The vendored build lives in `frontend/vendor/souffleur-wasm/`. |
 
 ## How a page becomes speech
 
@@ -67,6 +78,22 @@ and the in-browser Kokoro path never leave the browser at all.
    word timings. All other engines return none, so the frontend spreads the
    highlight over the sentence length with the proportional schedule in
    `frontend/js/tts/timing.js`.
+
+## How a page becomes speech
+
+There are two read modes in the extension:
+
+- **Clean page** (the reader view): the extension sends the captured HTML to
+  `POST /extract`; the server extracts it; the panel renders the result. If the
+  server is down, the frontend falls back to the vendored WASM build
+  (`frontend/vendor/souffleur-wasm/`, via `frontend/js/extract-wasm.js`) and
+  extracts client-side.
+- **Inline** ("Read inline" / the right-click menu): the content script
+  (`extension/content.js`) builds a sentence map straight from the live DOM
+  (`Intl.Segmenter`, no server round-trip) and paints the current sentence and
+  word with the CSS Custom Highlight API — no nodes are inserted into the page.
+  The side panel is the remote control; the page is the view. Right-click →
+  "Read this with le souffleur" restricts playback to the selected range.
 
 ## Voice identity and routing
 
@@ -117,11 +144,16 @@ program does not fail.
 
 ## The helper program
 
-`souffleur-speak` reads the primary selection with `wl-paste`. It sends the
-text to `POST /speak`. The Rust server makes one WAV for the whole text. The
-program plays the WAV with `pw-play`. A second press stops the speech: the
-program keeps a pid file and kills the old player. An empty selection gives
-exit code 1.
+`souffleur-speak` reads the primary selection with `wl-paste`. It reads
+`~/.config/souffleur/config.toml` for the voice, the speed and the enabled
+flag; `--speed`/`--voice` override it. Speed goes to the synthesizer (the
+engines' `speed` tensor), not to the player. It sends the text to
+`POST /speak`. The Rust server makes one WAV for the whole text. The program
+plays the WAV with `pw-play`. A second press stops the speech: the program
+keeps a pid file and kills the old player. An empty selection gives exit
+code 1; a disabled config exits silently. While it runs it writes
+`$XDG_RUNTIME_DIR/souffleur-speak.state` (`buffering`, then `speaking`); the
+tray polls that file to show its state.
 
 ## Data and storage
 
@@ -130,6 +162,9 @@ three places only:
 
 - The browser: the current text and the saved voice choice.
 - The model cache in `~/.cache/le-souffleur/`: the model files.
+- The config file `~/.config/souffleur/config.toml`: voice, speed, enabled.
+- The state file `$XDG_RUNTIME_DIR/souffleur-speak.state`: the helper only;
+  it disappears on logout.
 - The pid file: the helper program only.
 
 A session ends when you close the tab. The program keeps no history.
