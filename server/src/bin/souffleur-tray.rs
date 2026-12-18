@@ -1,7 +1,18 @@
 // souffleur-tray — StatusNotifierItem widget: Voice ▸, Speed ▸, Read selection, Quit.
 use ksni::menu::{RadioGroup, RadioItem, StandardItem, SubMenu};
 use ksni::{MenuItem, Tray, TrayMethods};
-use souffleur_server::config;
+use souffleur_server::{config, state};
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum PlayState { Idle, Buffering, Speaking }
+
+fn current_state() -> PlayState {
+    match state::read().as_deref() {
+        Some("buffering") => PlayState::Buffering,
+        Some("speaking") => PlayState::Speaking,
+        _ => PlayState::Idle,
+    }
+}
 
 const SPEEDS: [f32; 6] = [0.75, 1.0, 1.25, 1.5, 1.75, 2.0];
 const PROVIDERS_URL: &str = "http://127.0.0.1:8000/tts/providers";
@@ -41,12 +52,24 @@ async fn provider_voices() -> Vec<(String, String)> {
 struct SouffleurTray {
     cfg: config::Config,
     voices: Vec<(String, String)>,
+    state: PlayState,
 }
 
 impl Tray for SouffleurTray {
     fn id(&self) -> String { "souffleur-tray".into() }
-    fn title(&self) -> String { "le souffleur".into() }
-    fn icon_name(&self) -> String { "audio-volume-high".into() }
+    fn icon_name(&self) -> String {
+        match self.state {
+            PlayState::Buffering => "view-refresh".into(),
+            _ => "audio-volume-high".into(),
+        }
+    }
+    fn title(&self) -> String {
+        match self.state {
+            PlayState::Buffering => "le souffleur — buffering…".into(),
+            PlayState::Speaking => "le souffleur — speaking".into(),
+            PlayState::Idle => "le souffleur".into(),
+        }
+    }
 
     fn menu(&self) -> Vec<MenuItem<Self>> {
         let voice_index = self.voices.iter().position(|v| v.0 == self.cfg.voice_id).unwrap_or(0);
@@ -114,10 +137,24 @@ impl Tray for SouffleurTray {
 #[tokio::main(flavor = "current_thread")]
 async fn main() {
     let voices = provider_voices().await;
-    let tray = SouffleurTray { cfg: config::load(), voices };
-    let _handle = tray
+    let tray = SouffleurTray { cfg: config::load(), voices, state: current_state() };
+    let handle = tray
         .spawn()
         .await
         .expect("no StatusNotifierWatcher found (is a tray running?)");
+
+    let h = handle.clone();
+    tokio::spawn(async move {
+        let mut last = current_state();
+        loop {
+            tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+            let cur = current_state();
+            if cur != last {
+                last = cur;
+                h.update(|t: &mut SouffleurTray| t.state = cur).await;
+            }
+        }
+    });
+
     std::future::pending::<()>().await;
 }
