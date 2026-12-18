@@ -3,20 +3,29 @@
 export const apiBase = () => (typeof window !== "undefined" && window.SOUFFLEUR_BASE) || "";
 
 export async function extract({ url, text, html, source_url }) {
-  const resp = await fetch(apiBase() + "/extract", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ url: url || null, text: text || null, html: html || null, source_url: source_url || null }),
-  });
-  if (!resp.ok) {
-    let detail = `Extraction failed (${resp.status})`;
-    try {
-      const body = await resp.json();
-      if (typeof body.detail === "string") detail = body.detail;
-    } catch (_) { /* keep default */ }
-    throw new Error(detail);
+  try {
+    const resp = await fetch(apiBase() + "/extract", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ url: url || null, text: text || null, html: html || null, source_url: source_url || null }),
+    });
+    if (!resp.ok) {
+      let detail = `Extraction failed (${resp.status})`;
+      try {
+        const body = await resp.json();
+        if (typeof body.detail === "string") detail = body.detail;
+      } catch (_) { /* keep default */ }
+      throw new Error(detail);
+    }
+    return resp.json();
+  } catch (err) {
+    // Server down (or unreachable): extract locally with wasm when we have the content.
+    if (text || html) {
+      const { extractLocal } = await import("./extract-wasm.js");
+      return extractLocal({ text, html, source_url });
+    }
+    throw err;
   }
-  return resp.json();
 }
 
 export async function getVoices() {

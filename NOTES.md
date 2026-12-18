@@ -299,3 +299,14 @@ Deviation (extension/build.sh): the plan's Step-4 snippet assumed
 `cp -r` line was added, prefixed with `rm -rf "$LIB_DIR/vendor"` for idempotent
 rebuilds (plain `cp -r` would nest `vendor/` inside an existing `vendor/` on the
 second run).
+
+## T8.2 deviation (2026-12-17)
+The plan's T8.2 step 2 has `extension/sidepanel.js` import `extractLocal` from
+`./lib/extract-wasm.js`, but neither T8.1's nor T8.2's plan steps added a
+`cp` of `frontend/js/extract-wasm.js` into `extension/lib/` (T8.1 only copied
+the `vendor/` dir). Without it the panel import 404s at runtime. Approved
+deviation (supervisor, 2026-12-17): added
+`cp "$ROOT/frontend/js/extract-wasm.js" "$LIB_DIR/"` to `extension/build.sh`,
+next to the other frontend/js copies. The module's relative import
+`../vendor/souffleur-wasm/souffleur_wasm.js` then resolves to the already-copied
+`extension/lib/vendor/`.

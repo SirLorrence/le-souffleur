@@ -1,5 +1,5 @@
 // sidepanel.js — two start paths: inline (the page is the view) and clean page (the panel is).
-import { extract } from "./lib/api.js";
+import { extractLocal } from "./lib/extract-wasm.js";
 import { startReader } from "./lib/app.js";
 import { startInlineSession } from "./inline.js";
 
@@ -79,7 +79,7 @@ async function loadCurrentPage() {
   try {
     const cap = await chrome.runtime.sendMessage({ type: "capture" });
     if (!cap || cap.error) throw new Error((cap && cap.error) || "Couldn't capture this page.");
-    const doc = await extract({ html: cap.html, source_url: cap.url });
+    const doc = await extractLocal({ html: cap.html, source_url: cap.url });
     if (!doc.segments.length) throw new Error("Couldn't find readable content on this page.");
     await startReader({ segments: doc.segments, outline: doc.outline });
   } catch (err) {

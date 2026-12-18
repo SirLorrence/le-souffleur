@@ -8,6 +8,7 @@ LIB_DIR="$ROOT/extension/lib"
 mkdir -p "$LIB_DIR/tts"
 
 cp "$ROOT/frontend/js/api.js" "$LIB_DIR/"
+cp "$ROOT/frontend/js/extract-wasm.js" "$LIB_DIR/"
 cp "$ROOT/frontend/js/reader.js" "$LIB_DIR/"
 cp "$ROOT/frontend/js/sync.js" "$LIB_DIR/"
 cp "$ROOT/frontend/js/player.js" "$LIB_DIR/"
