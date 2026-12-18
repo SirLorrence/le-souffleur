@@ -261,3 +261,11 @@ and kitten.rs, but that line lives inside each engine's private `run_chunk` help
 engines and passed it from `synthesize`. Also updated the one in-file test call site
 (`kokoro::synthesize("", "af_heart")` -> `("", "af_heart", 1.0)`). The unused
 `use souffleur_server::config;` warning in main.rs remains as-is per the T7.1 note above.
+
+## T7.3 deviation (2026-12-17)
+`dialoguer = "0.12"` and `ksni = "0.3"` added to server/Cargo.toml in T7.3 (plan-sanctioned:
+the plan's T7.3 Verify note says to do T7.4's Step 1 first if the build is needed here).
+`toml = "0.8"` was already present from T7.1 — not duplicated. No `[[bin]]` sections exist in
+server/Cargo.toml (cargo auto-discovers src/bin/*.rs), so none added. The copied souffleur.rs
+emits 4 expected warnings (unused `MultiSelect` import; dead-code `ask_yes`/`sh`/`home`) until
+T7.4 replaces the `cmd_install` stub; left as-is per "copy the plan code exactly".
