@@ -73,6 +73,13 @@ async fn provider_voices() -> Vec<(String, String)> {
     out
 }
 
+/// Spawn souffleur-speak and reap it on a background thread, so it never lingers as a zombie.
+fn run_speak(args: &[&str]) {
+    if let Ok(mut child) = std::process::Command::new("souffleur-speak").args(args).spawn() {
+        std::thread::spawn(move || child.wait());
+    }
+}
+
 struct SouffleurTray {
     cfg: config::Config,
     voices: Vec<(String, String)>,
@@ -169,7 +176,7 @@ impl Tray for SouffleurTray {
                 label: "Read selection".into(),
                 activate: Box::new(|this: &mut Self| {
                     if this.cfg.enabled {
-                        let _ = std::process::Command::new("souffleur-speak").spawn();
+                        run_speak(&[]);
                     }
                 }),
                 ..Default::default()
