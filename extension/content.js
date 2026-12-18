@@ -128,6 +128,26 @@
     }
   }
 
+  function overlaps(a, b) {
+    return a.compareBoundaryPoints(Range.END_TO_START, b) > 0 &&
+           b.compareBoundaryPoints(Range.END_TO_START, a) > 0;
+  }
+
+  function selectionSpan() {
+    const sel = window.getSelection();
+    if (!sel || sel.rangeCount === 0 || sel.isCollapsed) return null;
+    const range = sel.getRangeAt(0);
+    let first = null;
+    let last = null;
+    for (const s of segs) {
+      if (overlaps(rangeFor(s.block, s.start, s.end), range)) {
+        if (!first) first = s;
+        last = s;
+      }
+    }
+    return first ? { startId: first.id, endId: last.id } : null;
+  }
+
   // --- messages ---------------------------------------------------------------
 
   chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
@@ -135,7 +155,7 @@
 
     if (msg.type === "souffleur:prepare") {
       ensureRegistry();
-      sendResponse({ segments: buildMap(), hasHighlightApi: "highlights" in CSS });
+      sendResponse({ segments: buildMap(), selection: selectionSpan(), hasHighlightApi: "highlights" in CSS });
       return false;
     }
     if (msg.type === "souffleur:begin") {

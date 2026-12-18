@@ -12,6 +12,37 @@ async function activeTab() {
   return tab;
 }
 
+function showReaderInline() {
+  $("start").hidden = true;
+  $("reader").hidden = false;
+  $("content").hidden = true;
+  $("outline-btn").hidden = true;
+  $("inline-hl-wrap").hidden = false;
+}
+
+async function handleReadSelection(tabId) {
+  const errEl = $("start-error");
+  errEl.hidden = true;
+  try {
+    await chrome.scripting.executeScript({ target: { tabId }, files: ["content.js"] });
+    const resp = await chrome.tabs.sendMessage(tabId, { type: "souffleur:prepare" });
+    if (!resp || !resp.selection) throw new Error("Select some text inside the page first.");
+    const segs = resp.segments;
+    const i0 = segs.findIndex((s) => s.id === resp.selection.startId);
+    const i1 = segs.findIndex((s) => s.id === resp.selection.endId);
+    if (i0 < 0 || i1 < i0) throw new Error("Couldn't map the selection.");
+    showReaderInline();
+    await startInlineSession({
+      tabId,
+      segments: segs.slice(i0, i1 + 1),
+      highlightDefault: $("inline-hl-start").checked,
+    });
+  } catch (err) {
+    errEl.textContent = String(err && err.message ? err.message : err);
+    errEl.hidden = false;
+  }
+}
+
 async function loadInline() {
   const errEl = $("start-error");
   errEl.hidden = true;
@@ -23,11 +54,7 @@ async function loadInline() {
     if (!resp || !resp.segments || !resp.segments.length) {
       throw new Error("No readable text found on this page.");
     }
-    $("start").hidden = true;
-    $("reader").hidden = false;
-    $("content").hidden = true;      // inline: the page itself is the view
-    $("outline-btn").hidden = true;
-    $("inline-hl-wrap").hidden = false;
+    showReaderInline();
     await startInlineSession({
       tabId: tab.id,
       segments: resp.segments,
@@ -69,3 +96,20 @@ async function loadCurrentPage() {
 
 $("load-inline-btn").addEventListener("click", loadInline);
 $("load-btn").addEventListener("click", loadCurrentPage);
+
+(async () => {
+  try {
+    const o = await chrome.storage.session.get("souffleur.pendingSelection");
+    const pending = o && o["souffleur.pendingSelection"];
+    if (pending && pending.tabId != null) {
+      await chrome.storage.session.remove("souffleur.pendingSelection");
+      await handleReadSelection(pending.tabId);
+    }
+  } catch (_) { /* no pending selection */ }
+})();
+
+chrome.runtime.onMessage.addListener((msg) => {
+  if (msg && msg.type === "souffleur:readSelection" && msg.tabId != null) {
+    handleReadSelection(msg.tabId);
+  }
+});
