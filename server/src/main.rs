@@ -11,6 +11,12 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 use tower_http::services::ServeDir;
 
+// Forces the bin to link the souffleur_server lib rlib so the package build script's
+// `-l sonic -l pcaudio` (server/build.rs, espeak-rs-sys workaround) reaches this unit.
+// cargo 1.99.1 only propagates those flags via rlib metadata to consumers of the lib;
+// a sibling bin that never uses the lib would fail to link. T7.2 uses `config` for real.
+use souffleur_server::config;
+
 mod arxiv;
 mod tts;
 

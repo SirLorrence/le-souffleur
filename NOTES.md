@@ -242,3 +242,14 @@ succeeds (dom_smoothie 0.20 and sentencex 0.1 both compile for wasm32; no
 stubbing or forking needed). wasm-pack 0.15.2 (`cargo install wasm-pack`)
 built `--target web` and `--target nodejs` into `wasm/pkg/`;
 `node wasm/test/smoke.mjs` prints OK.
+
+## T7.1 deviation (2026-12-17)
+`toml = "0.8"` added to server/Cargo.toml in T7.1 (supervisor-approved): the plan's
+config.rs needs it, but the plan only adds it in T7.4 Step 1. T7.4 will not re-add it.
+
+`use souffleur_server::config;` added to server/src/main.rs in T7.1 (supervisor-approved):
+cargo 1.99.1 no longer propagates server/build.rs's `cargo:rustc-link-lib=sonic/pcaudio`
+to sibling bin targets when the package also has a lib target — the flags only reach the
+lib unit, and propagate to a bin via rlib metadata only if the bin consumes the lib.
+Without this import the bin fails to link (undefined sonic symbols). The import is unused
+until T7.2; the warning is left as-is per supervisor.
