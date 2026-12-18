@@ -7,7 +7,7 @@ use std::io::Write;
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
 
-use souffleur_server::config;
+use souffleur_server::{config, state};
 
 fn pidfile() -> PathBuf {
     match env::var("XDG_RUNTIME_DIR") {
@@ -24,6 +24,7 @@ fn active_pid() -> Option<u32> {
 
 fn cleanup() {
     let _ = fs::remove_file(pidfile());
+    state::clear();
 }
 
 fn read_selection(clip: bool) -> Option<String> {
@@ -71,6 +72,7 @@ async fn main() {
     };
 
     let _ = fs::write(pidfile(), std::process::id().to_string());
+    state::write("buffering");
 
     let client = reqwest::Client::new();
     let resp = client
@@ -93,6 +95,7 @@ async fn main() {
         }
     };
 
+    state::write("speaking");
     let mut child = match Command::new("pw-play").arg("-").stdin(Stdio::piped()).spawn() {
         Ok(c) => c,
         Err(e) => {
