@@ -269,3 +269,12 @@ the plan's T7.3 Verify note says to do T7.4's Step 1 first if the build is neede
 server/Cargo.toml (cargo auto-discovers src/bin/*.rs), so none added. The copied souffleur.rs
 emits 4 expected warnings (unused `MultiSelect` import; dead-code `ask_yes`/`sh`/`home`) until
 T7.4 replaces the `cmd_install` stub; left as-is per "copy the plan code exactly".
+
+## T7.5 deviation (2026-12-17)
+The plan's T7.5 code block was written against a different ksni callback signature
+than the pinned ksni 0.3.9 (Cargo.lock). It failed to compile with 4× E0593:
+`RadioGroup.select` is `Box<dyn Fn(&mut T, usize) + Send>` (2 params, plan used 3)
+and `StandardItem.activate` is `Box<dyn Fn(&mut T) + Send>` (1 param, plan used 2).
+Supervisor-approved minimal fix: dropped the extra closure parameter at the 4 sites
+(two `select`, two `activate`). Everything else in the file is byte-exact per the
+plan. The vault plan doc was NOT edited (per supervisor instruction).
