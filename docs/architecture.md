@@ -1,32 +1,45 @@
 # Architecture
 
-le souffleur has one program and one helper. The Rust program does all the work:
-it serves the frontend, extracts the text, and makes the speech. The browser
-shows the text. The helper program reads your selection in other applications.
+le souffleur has one program and one helper. The Rust program does all the
+work: it serves the frontend, it extracts the text, and it makes the speech.
+The browser shows the text. The helper program reads your selection in other
+applications.
 
 The project has two languages: Rust and JavaScript.
 
 ## The big picture
 
-```
-browser or extension ──HTTP :8000──▶ Rust server (axum)
-       │                                   │
-       │ Web Speech / WebGPU                 │  POST /speak
-       │ (speech stays in the browser)       │  ◀── souffleur-speak helper
-       ▼                                   ▼        (wl-paste → pw-play)
-   speakers                                speakers
-                                            in-process engines:
-                                              Kokoro (onnx)
-                                              Kitten (onnx, CPU)
-                                              espeak (bundled)
-                                            ElevenLabs proxy (cloud)
-                                                      │
-                                                      ▼
-                                            Hugging Face model cache
+```mermaid
+flowchart LR
+    subgraph client["Client"]
+        UI["Browser or extension<br/>(reader UI)"]
+    end
+
+    subgraph local["Local machine"]
+        SRV["Rust server<br/>port 8000"]
+        KOK["Kokoro engine<br/>(in process)"]
+        KIT["Kitten engine<br/>(in process)"]
+        SPK["souffleur-speak<br/>(hotkey helper)"]
+        SRV --- KOK
+        SRV --- KIT
+        SPK -->|POST /speak| SRV
+    end
+
+    subgraph remote["Cloud (optional)"]
+        EL["ElevenLabs API"]
+    end
+
+    UI -->|"HTTP :8000<br/>/extract, /synthesize, ..."| SRV
+    UI -->|"POST /tts/elevenlabs"| SRV
+    SRV -->|"HTTPS (API key hidden server side)"| EL
+    UI -->|"Web Speech API or<br/>WebGPU Kokoro"| BROWSER["speech stays<br/>in the browser"]
+    SRV -->|loads once at first use| CACHE["~/.cache/le-souffleur<br/>model cache"]
+    UI -->|reads / writes| LS["localStorage<br/>(voice choice, session)"]
 ```
 
-The Rust server is the only program that the browser talks to. The server never
-talks to a cloud service except for the ElevenLabs proxy.
+The Rust server is the only program that the browser talks to. The server
+never talks to a cloud service except for the ElevenLabs proxy. Web Speech
+and the in-browser Kokoro path never leave the browser at all.
 
 ## The programs
 
@@ -78,7 +91,7 @@ Kitten engine needed no change in the helper program.
 |---|---|---|
 | `SOUFFLEUR_PORT` | `8000` | The port of the Rust server. |
 | `SOUFFLEUR_FRONTEND` | `../frontend` | The directory of the frontend files. |
-| `SOUFFLEUR_DEVICE` | `cpu` | `cpu` or `cuda`. The CUDA execution provider only exists when the server is built with `--features cuda`; without that build feature every value behaves like `cpu` (an unknown value logs a warning). |
+| `SOUFFLEUR_DEVICE` | `cpu` | `cpu` or `cuda`. The CUDA execution provider only exists when the server is built with `--features cuda`. Without that build feature every value behaves like `cpu`. An unknown value logs a warning. |
 | `ELEVENLABS_API_KEY` | (none) | Your ElevenLabs key. Without it the program hides the ElevenLabs engine. |
 | `ELEVENLABS_MODEL_ID` | `eleven_multilingual_v2` | The ElevenLabs model. |
 
@@ -99,15 +112,16 @@ The server uses port 8000 only.
 The frontend shows only the engines that are available. The Rust server builds
 the engine list: it always lists the Kokoro voices, it adds the ElevenLabs
 provider when the key is set, and it lists the Kitten voices from the local
-model cache. An absent model cache means the engine is hidden. The program does
-not fail.
+model cache. An absent model cache means the Kitten engine is hidden. The
+program does not fail.
 
 ## The helper program
 
-`souffleur-speak` reads the primary selection with `wl-paste`. It sends the text
-to `POST /speak`. The Rust server makes one WAV for the whole text. The program
-plays the WAV with `pw-play`. A second press stops the speech: the program keeps
-a pid file and kills the old player. An empty selection gives exit code 1.
+`souffleur-speak` reads the primary selection with `wl-paste`. It sends the
+text to `POST /speak`. The Rust server makes one WAV for the whole text. The
+program plays the WAV with `pw-play`. A second press stops the speech: the
+program keeps a pid file and kills the old player. An empty selection gives
+exit code 1.
 
 ## Data and storage
 
@@ -122,7 +136,7 @@ A session ends when you close the tab. The program keeps no history.
 
 ## Tests
 
-| Suite | Command | What it covers |
+| Suite | Command | What the tests cover |
 |---|---|---|
-| Rust | `cd server && cargo test` | The server and the helper program logic. |
+| Rust | `cargo test` | The server, the extraction library, and the helper program logic. |
 | Frontend | `node --test 'frontend/test/**/*.test.js'` | Pure logic: timing, parsing. |

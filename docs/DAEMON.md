@@ -1,23 +1,29 @@
-# souffleur-speak — read the selection in any app
+# souffleur-speak — read the selection in any application
 
-`souffleur-speak` reads the **primary selection** (the text you highlighted — nothing is
-copied, the clipboard is untouched), POSTs it to the local server, and plays the
-audio through PipeWire. Press the hotkey again while it speaks: playback stops.
+`souffleur-speak` reads the primary selection (the text that you highlighted;
+nothing is copied, the clipboard is untouched), sends it to the local server,
+and plays the audio through PipeWire. If you press the hotkey while it is
+speaking, playback stops.
 
-## Requirements
+## What you need
+
 - COSMIC or KDE Plasma on Wayland
-- `wl-clipboard` → `sudo pacman -S wl-clipboard`
-- PipeWire → `pw-play` (package `pipewire-audio` on Arch)
-- the le souffleur server running (`./dev.sh`)
+- `wl-clipboard`: `sudo pacman -S wl-clipboard`
+- PipeWire with `pw-play` (package `pipewire-audio` on Arch)
+- The le souffleur server running (`./dev.sh`)
 
-## Build + install
+## Build and install
+
 ```bash
 cd server && cargo build --release --bin souffleur-speak
 mkdir -p ~/.local/bin
 cp target/release/souffleur-speak ~/.local/bin/
 ```
 
+Make sure `~/.local/bin` is on your `PATH`.
+
 ## COSMIC hotkey
+
 Settings → Keyboard → Custom Shortcuts → **Add a shortcut**:
 
 | Field | Value |
@@ -39,6 +45,7 @@ COSMIC stores custom shortcuts in
 ```
 
 ## KDE Plasma 6 hotkey
+
 System Settings → Keyboard → Shortcuts → **Add New…** → *Command or Script*
 
 | Field | Value |
@@ -48,11 +55,13 @@ System Settings → Keyboard → Shortcuts → **Add New…** → *Command or Sc
 | Trigger | `Meta+Alt+S` |
 
 ## Use
-1. Highlight text in any app.
-2. Press `Meta+Alt+S` — it speaks.
-3. Press again — it stops.
+
+1. Highlight text in any application.
+2. Press `Meta+Alt+S`. The program speaks the text.
+3. Press `Meta+Alt+S` again. The program stops.
 
 ## Flags
+
 ```bash
 souffleur-speak                 # primary selection (default)
 souffleur-speak --clip          # the clipboard instead
@@ -62,24 +71,28 @@ souffleur-speak --server http://127.0.0.1:8000
 ```
 
 ## Kitten-TTS 2 voices
-Kitten voices use the form `kitten:<key>-<language>`, for example
-`kitten:eleanor-en` or `kitten:camille-fr`. The Rust server loads 118 Kitten voices
-across 16 languages (the tiny family, CPU/ONNX — no GPU needed). The server
-always loads the `kitten-tts-2-mini` files from `~/.cache/le-souffleur/kitten-tts-2-mini`;
-the pico and nano tiers are not selectable at run time. The tiny family sizes on
-disk are: pico 14 MB, nano 24 MB, mini 89 MB. All three are Apache-2.0.
 
-The Rust server runs on the CPU by default. If you built it with
-`--features cuda`, you can set `SOUFFLEUR_DEVICE=cuda` to use the GPU; see
+Kitten voices use the form `kitten:<key>-<language>`, for example
+`kitten:eleanor-en` or `kitten:camille-fr`. The Rust server loads 118 Kitten
+voices across 16 languages (the tiny family; they run on the CPU). The server
+always loads the `kitten-tts-2-mini` files from
+`~/.cache/le-souffleur/kitten-tts-2-mini`. The pico and nano tiers are not
+selectable at run time. The tiny family sizes on disk are: pico 14 MB, nano
+24 MB, mini 89 MB. All three are Apache-2.0.
+
+The Rust server runs on the CPU by default. If you build it with
+`--features cuda`, you can set `SOUFFLEUR_DEVICE=cuda` to use the GPU. See
 README.md.
 
 ## Troubleshooting
-- **hotkey does nothing** → the trigger may already belong to another shortcut.
-  On KDE, `Meta+Alt+S` belongs to "Toggle Screen Reader On and Off" by default;
-  clear that binding first (search "screen reader" in the shortcut list). COSMIC
-  has no such conflict.
-- **"nothing selected"** → `wl-clipboard` missing, or the app doesn't expose the primary
-  selection. Try `wl-paste --primary --no-newline --type text` in a terminal.
-- **"server unreachable"** → `./dev.sh` isn't running.
-- **no sound, no error** → check `pw-play` on its own:
+
+- **The hotkey does nothing.** The trigger may already belong to another
+  shortcut. On KDE, `Meta+Alt+S` belongs to "Toggle Screen Reader On and Off"
+  by default. Clear that binding first (search for "screen reader" in the
+  shortcut list). COSMIC has no such conflict.
+- **"nothing selected".** `wl-clipboard` is missing, or the application does
+  not expose the primary selection. Try
+  `wl-paste --primary --no-newline --type text` in a terminal.
+- **"server unreachable".** `./dev.sh` is not running.
+- **No sound, and no error.** Check `pw-play` on its own:
   `ffmpeg -f lavfi -i sine=frequency=440:duration=1 -f wav - | pw-play -`
