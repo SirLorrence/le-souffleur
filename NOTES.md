@@ -278,3 +278,24 @@ and `StandardItem.activate` is `Box<dyn Fn(&mut T) + Send>` (1 param, plan used 
 Supervisor-approved minimal fix: dropped the extra closure parameter at the 4 sites
 (two `select`, two `activate`). Everything else in the file is byte-exact per the
 plan. The vault plan doc was NOT edited (per supervisor instruction).
+
+## T8.1 deviation (2026-12-17)
+wasm-pack 0.15.2 writes a `.gitignore` containing `*` into `wasm/pkg/`, and that
+nested ignore also applies to the copied `frontend/vendor/souffleur-wasm/` — the
+vendored output (meant to be committed) was ignored, and root-level negation
+patterns cannot override a nested .gitignore (verified with `git check-ignore`).
+Deviation: `wasm/build.sh` gained one line after the copy —
+`rm -f ../frontend/vendor/souffleur-wasm/.gitignore`. The root `.gitignore`
+needed no change (`frontend/vendor/` was not previously ignored).
+
+Observation: the plan lists the vendor output as `souffleur_wasm.js` +
+`souffleur_wasm_bg.wasm`; wasm-pack also emits `package.json`,
+`souffleur_wasm.d.ts`, `souffleur_wasm_bg.wasm.d.ts`. The whole `pkg/` dir is
+copied per the plan's script; the extras are harmless type/package metadata.
+
+Deviation (extension/build.sh): the plan's Step-4 snippet assumed
+`mkdir -p "$LIB_DIR"` was needed; the existing script already defines `$ROOT` /
+`$LIB_DIR` and creates `$LIB_DIR` via `mkdir -p "$LIB_DIR/tts"`, so only the
+`cp -r` line was added, prefixed with `rm -rf "$LIB_DIR/vendor"` for idempotent
+rebuilds (plain `cp -r` would nest `vendor/` inside an existing `vendor/` on the
+second run).

@@ -16,4 +16,10 @@ cp "$ROOT/frontend/js/app.js" "$LIB_DIR/"
 cp "$ROOT/frontend/js/tts/"*.js "$LIB_DIR/tts/"
 cp "$ROOT/frontend/styles.css" "$LIB_DIR/"
 
+# Vendored wasm build (T8.1): extension pages import from their own origin,
+# so they need a copy under extension/lib/. rm -rf first keeps rebuilds
+# idempotent (plain `cp -r` would nest vendor/ inside an existing vendor/).
+rm -rf "$LIB_DIR/vendor"
+cp -r "$ROOT/frontend/vendor" "$LIB_DIR/vendor"
+
 echo "Build done: copied files into $LIB_DIR"
