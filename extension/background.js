@@ -38,3 +38,21 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 
   return true;
 });
+
+const READ_MENU_ID = "souffleur-read-selection";
+
+chrome.runtime.onInstalled.addListener(() => {
+  chrome.contextMenus.create({
+    id: READ_MENU_ID,
+    title: "Read this with le souffleur",
+    contexts: ["selection"],
+  });
+});
+
+chrome.contextMenus.onClicked.addListener((info, tab) => {
+  if (info.menuItemId !== READ_MENU_ID || !tab || tab.id == null) return;
+  // No await before sidePanel.open: it must run inside the user gesture.
+  chrome.sidePanel.open({ tabId: tab.id }).catch(() => {});
+  chrome.storage.session.set({ "souffleur.pendingSelection": { tabId: tab.id } }).catch(() => {});
+  chrome.runtime.sendMessage({ type: "souffleur:readSelection", tabId: tab.id }).catch(() => {});
+});
