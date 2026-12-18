@@ -90,7 +90,7 @@ async function loadCurrentPage() {
     errEl.hidden = false;
   } finally {
     $("load-btn").disabled = false;
-    $("load-btn").textContent = "Clean page";
+    $("load-btn").textContent = "Clean page (backup)";
   }
 }
 
