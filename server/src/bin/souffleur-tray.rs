@@ -56,6 +56,8 @@ struct SouffleurTray {
 }
 
 impl Tray for SouffleurTray {
+    const MENU_ON_ACTIVATE: bool = true;
+
     fn id(&self) -> String { "souffleur-tray".into() }
     fn icon_name(&self) -> String {
         match self.state {
