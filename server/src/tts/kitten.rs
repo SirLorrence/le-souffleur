@@ -3,7 +3,7 @@
 //! Pipeline (plan `the v4 rust plan (completed, removed; see NOTES.md and git history)`, fact sheet):
 //! G2P (misaki-rs for English, espeak-rs 0.1 for every other language) ->
 //! fold odd characters -> filter through `vocab.json` -> chunks of at most
-//! 510 tokens -> `[0] + ids + [10, 0]` through the ONNX graph -> clip,
+//! 509 tokens -> `[0] + ids + [10, 0]` through the ONNX graph -> clip,
 //! trim by graph durations, fade, join chunks with 0.15 s of silence.
 //!
 //! Model files live in `~/.cache/le-souffleur/kitten-tts-2-mini/`:
@@ -19,8 +19,10 @@ use serde::Serialize;
 use super::TtsError;
 
 pub const SAMPLE_RATE: u32 = 24000;
-/// Maximum tokens per graph call.
-const CHUNK_TOKENS: usize = 510;
+/// The graph's BERT encoder has 512 position embeddings; longer input fails in `/bert/Expand`.
+const MAX_GRAPH_TOKENS: usize = 512;
+/// Phoneme ids per chunk, leaving room for the `[0]` / `[10, 0]` framing tokens.
+const CHUNK_TOKENS: usize = MAX_GRAPH_TOKENS - 3;
 /// Silence inserted between chunks: 0.15 s at 24 kHz.
 const CHUNK_SILENCE_SAMPLES: usize = 3600;
 /// End token appended after the phoneme ids (token sequence `[0] + ids + [10, 0]`).
