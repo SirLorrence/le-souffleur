@@ -60,7 +60,7 @@ impl Tray for SouffleurTray {
     fn icon_name(&self) -> String {
         match self.state {
             PlayState::Buffering => "view-refresh".into(),
-            _ => "audio-volume-high".into(),
+            _ => "audio-volume-high-symbolic".into(),
         }
     }
     fn title(&self) -> String {
