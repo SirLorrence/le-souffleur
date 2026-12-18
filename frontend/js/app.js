@@ -80,11 +80,11 @@ function sectionTitleFor(outline, sectionIndex) {
   return o ? o.title : "";
 }
 
-function readSavedVoice() {
+export function readSavedVoice() {
   try { return localStorage.getItem("souffleur.voice"); } catch (_) { return null; }
 }
 
-function fillVoiceSelect(select, groups, saved) {
+export function fillVoiceSelect(select, groups, saved) {
   select.innerHTML = "";
   for (const g of groups) {
     const optgroup = document.createElement("optgroup");
