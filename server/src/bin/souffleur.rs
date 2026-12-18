@@ -111,7 +111,7 @@ fn home() -> std::path::PathBuf {
 async fn cmd_install() {
     let theme = ColorfulTheme::default();
     let repo = env::current_dir().expect("run from the repo root");
-    let server_dir = repo.join("server");
+    let target_dir = repo.join("target").join("release");
     let bin_dir = home().join(".local/bin");
 
     println!("\nle souffleur — installer\n");
@@ -131,7 +131,7 @@ async fn cmd_install() {
 
     // ---- 1. build the Rust workspace package (all bins that exist)
     if picked.contains(&0) || picked.contains(&1) || picked.contains(&2) {
-        sh("cargo", &["build", "--release"], Some(&server_dir));
+        sh("cargo", &["build", "--release"], Some(&repo));
     }
 
     // ---- 2. binaries -> ~/.local/bin
@@ -140,7 +140,7 @@ async fn cmd_install() {
     if picked.contains(&1) { bins.push("souffleur-speak"); }
     if picked.contains(&2) { bins.push("souffleur-tray"); }
     for b in &bins {
-        let src = server_dir.join("target/release").join(b);
+        let src = target_dir.join(b);
         let dst = bin_dir.join(b);
         if src.exists() && std::fs::copy(&src, &dst).is_ok() {
             println!("  installed {}", dst.display());
@@ -179,8 +179,8 @@ for lang in en de es it pt ru hi da fi ja ko nl sv sw tr fr; do [ -f "voices_$la
             let unit_dir = home().join(".config/systemd/user");
             std::fs::create_dir_all(&unit_dir).ok();
             let unit = format!(
-                "[Unit]\nDescription=le souffleur server (:8000)\nAfter=network.target\n\n[Service]\nWorkingDirectory={s}\nEnvironment=SOUFFLEUR_FRONTEND={f}\nExecStart={s}/target/release/souffleur-server\nRestart=on-failure\n\n[Install]\nWantedBy=default.target\n",
-                s = server_dir.display(), f = repo.join("frontend").display()
+                "[Unit]\nDescription=le souffleur server (:8000)\nAfter=network.target\n\n[Service]\nWorkingDirectory={s}\nEnvironment=SOUFFLEUR_FRONTEND={f}\nExecStart={t}/souffleur-server\nRestart=on-failure\n\n[Install]\nWantedBy=default.target\n",
+                s = repo.display(), t = target_dir.display(), f = repo.join("frontend").display()
             );
             std::fs::write(unit_dir.join("souffleur-server.service"), unit).ok();
             sh("systemctl", &["--user", "daemon-reload"], None);
