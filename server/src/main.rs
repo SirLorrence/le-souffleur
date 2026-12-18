@@ -234,23 +234,29 @@ struct SynthBody {
     text: String,
     #[serde(default = "default_voice")]
     voice_id: String,
+    #[serde(default = "default_speed")]
+    speed: f32,
 }
 
 fn default_voice() -> String {
     "af_heart".to_string()
 }
 
+fn default_speed() -> f32 {
+    1.0
+}
+
 async fn post_synthesize(Json(body): Json<SynthBody>) -> Response {
-    rust_synthesize(&body.text, &body.voice_id).await
+    rust_synthesize(&body.text, &body.voice_id, body.speed).await
 }
 
 /// Run the in-process Kokoro engine on a blocking thread and encode the result
 /// as PCM 16-bit mono WAV.
-async fn rust_synthesize(text: &str, voice_id: &str) -> Response {
+async fn rust_synthesize(text: &str, voice_id: &str, speed: f32) -> Response {
     let text = text.to_string();
     let voice_id = voice_id.to_string();
     let result =
-        tokio::task::spawn_blocking(move || tts::synthesize(&text, &voice_id)).await;
+        tokio::task::spawn_blocking(move || tts::synthesize(&text, &voice_id, speed)).await;
 
     match result {
         Ok(Ok((samples, sample_rate))) => match tts::wav::encode_pcm16(&samples, sample_rate) {
@@ -323,10 +329,12 @@ struct SpeakBody {
     text: String,
     #[serde(default = "default_voice")]
     voice_id: String,
+    #[serde(default = "default_speed")]
+    speed: f32,
 }
 
 async fn post_speak(Json(body): Json<SpeakBody>) -> Response {
-    rust_synthesize(&body.text, &body.voice_id).await
+    rust_synthesize(&body.text, &body.voice_id, body.speed).await
 }
 
 #[tokio::main]

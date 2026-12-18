@@ -1,11 +1,13 @@
 // souffleur-speak — read the current selection (or clipboard) through the local server.
-// Press the hotkey while it is speaking: it stops.  Flags: --clip --voice ID --server URL
+// Press the hotkey while it is speaking: it stops.  Flags: --clip --voice ID --speed N --server URL
 
 use std::env;
 use std::fs;
 use std::io::Write;
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
+
+use souffleur_server::config;
 
 fn pidfile() -> PathBuf {
     match env::var("XDG_RUNTIME_DIR") {
@@ -47,14 +49,17 @@ async fn main() {
         return;
     }
 
+    let cfg = config::load();
     let mut clip = false;
-    let mut voice = String::from("af_heart");
+    let mut voice = cfg.voice_id.clone();
+    let mut speed = cfg.speed;
     let mut server = String::from("http://127.0.0.1:8000");
     let mut args = env::args().skip(1);
     while let Some(a) = args.next() {
         match a.as_str() {
             "--clip" => clip = true,
             "--voice" => voice = args.next().unwrap_or(voice),
+            "--speed" => speed = args.next().and_then(|v| v.parse().ok()).unwrap_or(speed),
             "--server" => server = args.next().unwrap_or(server),
             _ => {}
         }
@@ -70,7 +75,7 @@ async fn main() {
     let client = reqwest::Client::new();
     let resp = client
         .post(format!("{server}/speak"))
-        .json(&serde_json::json!({ "text": text, "voice_id": voice }))
+        .json(&serde_json::json!({ "text": text, "voice_id": voice, "speed": speed }))
         .send()
         .await;
 

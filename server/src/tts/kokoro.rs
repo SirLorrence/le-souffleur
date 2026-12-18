@@ -138,7 +138,7 @@ fn g2p_for(voice_id: &str) -> &'static G2P {
 }
 
 /// Synthesize `text` with a Kokoro voice id (`af_*`, `am_*`, `bm_*`, ...).
-pub fn synthesize(text: &str, voice_id: &str) -> Result<(Vec<f32>, u32), TtsError> {
+pub fn synthesize(text: &str, voice_id: &str, speed: f32) -> Result<(Vec<f32>, u32), TtsError> {
     if text.trim().is_empty() {
         return Err(TtsError::NothingToSpeak);
     }
@@ -171,7 +171,7 @@ pub fn synthesize(text: &str, voice_id: &str) -> Result<(Vec<f32>, u32), TtsErro
             samples.extend(std::iter::repeat(0.0f32).take(silence));
         }
         first = false;
-        samples.extend(run_chunk(eng, table, chunk)?);
+        samples.extend(run_chunk(eng, table, chunk, speed)?);
     }
 
     Ok((samples, SAMPLE_RATE))
@@ -181,6 +181,7 @@ fn run_chunk(
     eng: &Engine,
     table: &VoiceTable,
     ids: &[i64],
+    speed: f32,
 ) -> Result<Vec<f32>, TtsError> {
     // Graph token sequence: [0] + ids + [0].
     let tokens: Vec<i64> = std::iter::once(0i64)
@@ -194,7 +195,7 @@ fn run_chunk(
     let tokens_arr =
         ndarray::Array2::<i64>::from_shape_vec((1, tokens.len()), tokens)
             .map_err(|e| TtsError::Engine(e.to_string()))?;
-    let speed = ndarray::Array1::<f32>::from_vec(vec![1.0f32]);
+    let speed = ndarray::Array1::<f32>::from_vec(vec![speed]);
 
     // The guard lives for the whole function; one request at a time through
     // the graph.
@@ -236,7 +237,7 @@ mod tests {
     fn empty_text_is_nothing_to_speak() {
         // Voice lookup happens after the emptiness check, so this error does
         // not depend on the model being present.
-        let err = super::super::kokoro::synthesize("", "af_heart").unwrap_err();
+        let err = super::super::kokoro::synthesize("", "af_heart", 1.0).unwrap_err();
         assert!(matches!(err, TtsError::NothingToSpeak));
     }
 }

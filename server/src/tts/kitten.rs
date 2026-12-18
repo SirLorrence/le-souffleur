@@ -264,7 +264,7 @@ fn phonemize(lang: &str, text: &str) -> Result<String, TtsError> {
 }
 
 /// Synthesize `text` with a Kitten voice id (`kitten:<key>-<lang>`).
-pub fn synthesize(text: &str, voice_id: &str) -> Result<(Vec<f32>, u32), TtsError> {
+pub fn synthesize(text: &str, voice_id: &str, speed: f32) -> Result<(Vec<f32>, u32), TtsError> {
     if text.trim().is_empty() {
         return Err(TtsError::NothingToSpeak);
     }
@@ -315,7 +315,7 @@ pub fn synthesize(text: &str, voice_id: &str) -> Result<(Vec<f32>, u32), TtsErro
         if !first {
             samples.extend(std::iter::repeat(0.0f32).take(CHUNK_SILENCE_SAMPLES));
         }
-        samples.extend(run_chunk(eng, lang, key, chunk, first)?);
+        samples.extend(run_chunk(eng, lang, key, chunk, first, speed)?);
         first = false;
     }
 
@@ -328,6 +328,7 @@ fn run_chunk(
     key: &str,
     ids: &[i64],
     is_first_chunk: bool,
+    speed: f32,
 ) -> Result<Vec<f32>, TtsError> {
     let table = voice_table(eng, lang, key)?;
 
@@ -343,7 +344,7 @@ fn run_chunk(
     let tokens_arr =
         ndarray::Array2::<i64>::from_shape_vec((1, tokens.len()), tokens)
             .map_err(|e| TtsError::Engine(e.to_string()))?;
-    let speed = ndarray::Array1::<f32>::from_vec(vec![1.0f32]);
+    let speed = ndarray::Array1::<f32>::from_vec(vec![speed]);
 
     let mut session = eng
         .session

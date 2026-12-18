@@ -253,3 +253,11 @@ to sibling bin targets when the package also has a lib target — the flags only
 lib unit, and propagate to a bin via rlib metadata only if the bin consumes the lib.
 Without this import the bin fails to link (undefined sonic symbols). The import is unused
 until T7.2; the warning is left as-is per supervisor.
+
+## T7.2 deviation (2026-12-17)
+The plan's T7.2 Step 1/2 says to replace `vec![1.0f32]` with `vec![speed]` in kokoro.rs
+and kitten.rs, but that line lives inside each engine's private `run_chunk` helper, not in
+`synthesize`. Minimal consequence: added a `speed: f32` parameter to `run_chunk` in both
+engines and passed it from `synthesize`. Also updated the one in-file test call site
+(`kokoro::synthesize("", "af_heart")` -> `("", "af_heart", 1.0)`). The unused
+`use souffleur_server::config;` warning in main.rs remains as-is per the T7.1 note above.

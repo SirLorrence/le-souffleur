@@ -106,11 +106,11 @@ fn normalize_loudness(samples: &mut [f32]) -> f32 {
 
 /// Synthesize `text` with `voice_id`. Returns (samples in [-1.0, 1.0],
 /// sample rate in Hz). The audio is loudness-normalised.
-pub fn synthesize(text: &str, voice_id: &str) -> Result<(Vec<f32>, u32), TtsError> {
+pub fn synthesize(text: &str, voice_id: &str, speed: f32) -> Result<(Vec<f32>, u32), TtsError> {
     let (mut samples, sample_rate) = if voice_id.starts_with("kitten:") {
-        kitten::synthesize(text, voice_id)?
+        kitten::synthesize(text, voice_id, speed)?
     } else {
-        kokoro::synthesize(text, voice_id)?
+        kokoro::synthesize(text, voice_id, speed)?
     };
     normalize_loudness(&mut samples);
     Ok((samples, sample_rate))
