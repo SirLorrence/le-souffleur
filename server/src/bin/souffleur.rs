@@ -109,5 +109,111 @@ fn home() -> std::path::PathBuf {
 }
 
 async fn cmd_install() {
+    let theme = ColorfulTheme::default();
+    let repo = env::current_dir().expect("run from the repo root");
+    let server_dir = repo.join("server");
+    let bin_dir = home().join(".local/bin");
+
     println!("\nle souffleur — installer\n");
+
+    let options = [
+        "Server — souffleur-server on :8000 (Rust: extraction + Kokoro + Kitten)",
+        "Daemon — souffleur-speak (read the selection)",
+        "Tray widget — souffleur-tray (voice & speed menu)",
+        "Browser extension — build + load-unpacked instructions",
+    ];
+    let picked = MultiSelect::with_theme(&theme)
+        .with_prompt("Install what?  (space toggles, enter confirms)")
+        .items(&options)
+        .defaults(&[true, true, true, true])
+        .interact()
+        .unwrap_or_default();
+
+    // ---- 1. build the Rust workspace package (all bins that exist)
+    if picked.contains(&0) || picked.contains(&1) || picked.contains(&2) {
+        sh("cargo", &["build", "--release"], Some(&server_dir));
+    }
+
+    // ---- 2. binaries -> ~/.local/bin
+    std::fs::create_dir_all(&bin_dir).ok();
+    let mut bins: Vec<&str> = vec!["souffleur"];
+    if picked.contains(&1) { bins.push("souffleur-speak"); }
+    if picked.contains(&2) { bins.push("souffleur-tray"); }
+    for b in &bins {
+        let src = server_dir.join("target/release").join(b);
+        let dst = bin_dir.join(b);
+        if src.exists() && std::fs::copy(&src, &dst).is_ok() {
+            println!("  installed {}", dst.display());
+        }
+    }
+    if !env::var("PATH").unwrap_or_default().split(':').any(|p| p == bin_dir.to_string_lossy()) {
+        println!("  note: {} is not on PATH — add it:  export PATH=\"$HOME/.local/bin:$PATH\"", bin_dir.display());
+    }
+
+    // ---- 3. voice + speed (voices from /tts/providers; fallback = 4 Kokoro presets)
+    let voices = provider_voices().await;
+    let cfg = pick_config(&theme, &voices);
+    config::save(&cfg).ok();
+    println!("  config -> {}  ({} · {:.2}x)", config::config_path().display(), cfg.voice_id, cfg.speed);
+
+    // ---- 4. models (optional)
+    if picked.contains(&0) {
+        if ask_yes("Download the speech models now? (Kokoro ~340 MB + Kitten ~90 MB → ~/.cache/le-souffleur)") {
+            let script = r#"set -e
+mkdir -p "$HOME/.cache/le-souffleur/kitten-tts-2-mini/g2p"
+cd "$HOME/.cache/le-souffleur"
+[ -f kokoro-v1.0.onnx ] || curl -LO https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.0/kokoro-v1.0.onnx
+[ -f voices-v1.0.bin ] || curl -LO https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.0/voices-v1.0.bin
+cd kitten-tts-2-mini
+base=https://huggingface.co/KittenML/kitten-tts-2-mini/resolve/main
+for f in config.json vocab.json kitten_tts_2_mini.onnx g2p/cmu_misaki_us.json; do [ -f "$f" ] || curl -L -o "$f" "$base/$f"; done
+for lang in en de es it pt ru hi da fi ja ko nl sv sw tr fr; do [ -f "voices_$lang.npz" ] || curl -L -o "voices_$lang.npz" "$base/voices_$lang.npz"; done
+"#;
+            sh("bash", &["-c", script], None);
+        }
+    }
+
+    // ---- 5. autostart (one systemd user unit for the server; tray autostart)
+    if picked.contains(&0) {
+        if ask_yes("Start the local proxy automatically at login? (systemd user service)") {
+            let unit_dir = home().join(".config/systemd/user");
+            std::fs::create_dir_all(&unit_dir).ok();
+            let unit = format!(
+                "[Unit]\nDescription=le souffleur server (:8000)\nAfter=network.target\n\n[Service]\nWorkingDirectory={s}\nEnvironment=SOUFFLEUR_FRONTEND={f}\nExecStart={s}/target/release/souffleur-server\nRestart=on-failure\n\n[Install]\nWantedBy=default.target\n",
+                s = server_dir.display(), f = repo.join("frontend").display()
+            );
+            std::fs::write(unit_dir.join("souffleur-server.service"), unit).ok();
+            sh("systemctl", &["--user", "daemon-reload"], None);
+            sh("systemctl", &["--user", "enable", "--now", "souffleur-server.service"], None);
+        }
+    }
+    if picked.contains(&2) {
+        let autostart = home().join(".config/autostart");
+        std::fs::create_dir_all(&autostart).ok();
+        let desktop = format!(
+            "[Desktop Entry]\nType=Application\nName=le souffleur tray\nExec={}\nX-GNOME-Autostart-enabled=true\n",
+            bin_dir.join("souffleur-tray").display()
+        );
+        std::fs::write(autostart.join("souffleur-tray.desktop"), desktop).ok();
+        if ask_yes("Start the tray widget now?") {
+            let _ = Command::new(bin_dir.join("souffleur-tray")).spawn();
+        }
+    }
+
+    // ---- 6. extension
+    if picked.contains(&3) {
+        sh("bash", &["extension/build.sh"], Some(&repo));
+        let ext = repo.join("extension");
+        println!("  extension built at {}", ext.display());
+        println!("  Chrome -> chrome://extensions -> Developer mode -> Load unpacked -> that folder");
+        if ask_yes("Open chrome://extensions now?") {
+            sh("xdg-open", &["chrome://extensions"], None);
+        }
+    }
+
+    println!("\nDone. Commands:");
+    println!("  souffleur config     voice & speed (interactive)");
+    println!("  souffleur-speak      read the current selection");
+    println!("  souffleur-tray       tray widget (voice, speed)");
+    println!("  hotkey: COSMIC Settings -> Keyboard -> Custom Shortcuts -> Command: souffleur-speak -> Super+Alt+S\n");
 }
