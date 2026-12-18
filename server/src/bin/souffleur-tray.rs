@@ -1,6 +1,6 @@
 // souffleur-tray — StatusNotifierItem widget: Voice ▸, Speed ▸, Read selection, Quit.
 use ksni::menu::{RadioGroup, RadioItem, StandardItem, SubMenu};
-use ksni::{MenuItem, Tray, TrayMethods};
+use ksni::{Icon, MenuItem, Tray, TrayMethods};
 use souffleur_server::{config, state};
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -14,6 +14,27 @@ fn current_state() -> PlayState {
     }
 }
 
+/// 24x24 ARGB (network order) filled circle — green when enabled, red when disabled.
+fn dot_icon(enabled: bool) -> Icon {
+    let (r, g, b) = if enabled { (52u8, 199u8, 89u8) } else { (255u8, 69u8, 58u8) };
+    const S: i32 = 24;
+    let c = (S as f32 - 1.0) / 2.0;
+    let rad = 10.0f32;
+    let mut data = Vec::with_capacity((S * S * 4) as usize);
+    for y in 0..S {
+        for x in 0..S {
+            let dx = x as f32 - c;
+            let dy = y as f32 - c;
+            if dx * dx + dy * dy <= rad * rad {
+                data.extend_from_slice(&[255, r, g, b]);
+            } else {
+                data.extend_from_slice(&[0, 0, 0, 0]);
+            }
+        }
+    }
+    Icon { width: S, height: S, data }
+}
+
 const SPEEDS: [f32; 6] = [0.75, 1.0, 1.25, 1.5, 1.75, 2.0];
 const PROVIDERS_URL: &str = "http://127.0.0.1:8000/tts/providers";
 
@@ -25,12 +46,15 @@ async fn provider_voices() -> Vec<(String, String)> {
             if let Some(arr) = v.as_array() {
                 for p in arr {
                     let label = p.get("label").and_then(|x| x.as_str()).unwrap_or("?");
+                    // Kitten voices must be sent with the `kitten:` prefix (see web app);
+                    // /tts/providers lists them bare.
+                    let prefix = if p.get("id").and_then(|x| x.as_str()) == Some("kitten") { "kitten:" } else { "" };
                     if let Some(vs) = p.get("voices").and_then(|x| x.as_array()) {
                         for vv in vs {
                             let id = vv.get("id").and_then(|x| x.as_str()).unwrap_or("");
                             let name = vv.get("name").and_then(|x| x.as_str()).unwrap_or(id);
                             if !id.is_empty() {
-                                out.push((id.to_string(), format!("{label} — {name}")));
+                                out.push((format!("{prefix}{id}"), format!("{label} — {name}")));
                             }
                         }
                     }
@@ -60,17 +84,26 @@ impl Tray for SouffleurTray {
 
     fn id(&self) -> String { "souffleur-tray".into() }
     fn icon_name(&self) -> String {
-        match self.state {
-            PlayState::Buffering => "view-refresh".into(),
-            _ => "chat-symbolic".into(),
+        // While buffering, defer to the themed refresh icon; otherwise the dot pixmap speaks.
+        if self.cfg.enabled && self.state == PlayState::Buffering {
+            "view-refresh".into()
+        } else {
+            "".into()
         }
     }
-    fn title(&self) -> String {
-        match self.state {
-            PlayState::Buffering => "le souffleur — buffering…".into(),
-            PlayState::Speaking => "le souffleur — speaking".into(),
-            PlayState::Idle => "le souffleur".into(),
+    fn icon_pixmap(&self) -> Vec<Icon> {
+        if self.cfg.enabled && self.state == PlayState::Buffering {
+            return Vec::new(); // fall back to icon_name
         }
+        vec![dot_icon(self.cfg.enabled)]
+    }
+    fn title(&self) -> String {
+        let base = match self.state {
+            PlayState::Buffering => "le souffleur — buffering…",
+            PlayState::Speaking => "le souffleur — speaking",
+            PlayState::Idle => "le souffleur",
+        };
+        if self.cfg.enabled { base.to_string() } else { format!("{base} — off") }
     }
 
     fn menu(&self) -> Vec<MenuItem<Self>> {
@@ -78,6 +111,20 @@ impl Tray for SouffleurTray {
         let speed_index = SPEEDS.iter().position(|s| (s - self.cfg.speed).abs() < 0.01).unwrap_or(1);
 
         vec![
+            StandardItem {
+                label: if self.cfg.enabled {
+                    "Enabled ✓ (click to disable)".into()
+                } else {
+                    "Disabled (click to enable)".into()
+                },
+                activate: Box::new(|this: &mut Self| {
+                    this.cfg.enabled = !this.cfg.enabled;
+                    let _ = config::save(&this.cfg);
+                }),
+                ..Default::default()
+            }
+            .into(),
+            MenuItem::Separator,
             SubMenu {
                 label: "Voice".into(),
                 submenu: vec![RadioGroup {
@@ -120,8 +167,10 @@ impl Tray for SouffleurTray {
             MenuItem::Separator,
             StandardItem {
                 label: "Read selection".into(),
-                activate: Box::new(|_| {
-                    let _ = std::process::Command::new("souffleur-speak").spawn();
+                activate: Box::new(|this: &mut Self| {
+                    if this.cfg.enabled {
+                        let _ = std::process::Command::new("souffleur-speak").spawn();
+                    }
                 }),
                 ..Default::default()
             }
@@ -148,12 +197,19 @@ async fn main() {
     let h = handle.clone();
     tokio::spawn(async move {
         let mut last = current_state();
+        let mut last_enabled = config::load().enabled;
         loop {
             tokio::time::sleep(std::time::Duration::from_millis(200)).await;
             let cur = current_state();
-            if cur != last {
+            let en = config::load().enabled;
+            if cur != last || en != last_enabled {
                 last = cur;
-                h.update(|t: &mut SouffleurTray| t.state = cur).await;
+                last_enabled = en;
+                h.update(|t: &mut SouffleurTray| {
+                    t.state = cur;
+                    t.cfg.enabled = en;
+                })
+                .await;
             }
         }
     });

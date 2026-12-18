@@ -18,12 +18,15 @@ async fn provider_voices() -> Vec<(String, String)> {
             if let Some(arr) = v.as_array() {
                 for p in arr {
                     let label = p.get("label").and_then(|x| x.as_str()).unwrap_or("?");
+                    // Kitten voices must be sent with the `kitten:` prefix (see web app);
+                    // /tts/providers lists them bare.
+                    let prefix = if p.get("id").and_then(|x| x.as_str()) == Some("kitten") { "kitten:" } else { "" };
                     if let Some(vs) = p.get("voices").and_then(|x| x.as_array()) {
                         for vv in vs {
                             let id = vv.get("id").and_then(|x| x.as_str()).unwrap_or("");
                             let name = vv.get("name").and_then(|x| x.as_str()).unwrap_or(id);
                             if !id.is_empty() {
-                                out.push((id.to_string(), format!("{label} — {name}")));
+                                out.push((format!("{prefix}{id}"), format!("{label} — {name}")));
                             }
                         }
                     }

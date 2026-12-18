@@ -51,6 +51,10 @@ async fn main() {
     }
 
     let cfg = config::load();
+    if !cfg.enabled {
+        eprintln!("le souffleur: disabled (enable it from the tray)");
+        std::process::exit(0);
+    }
     let mut clip = false;
     let mut voice = cfg.voice_id.clone();
     let mut speed = cfg.speed;

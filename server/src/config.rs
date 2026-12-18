@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 
 fn default_voice() -> String { "af_heart".to_string() }
 fn default_speed() -> f32 { 1.0 }
+fn default_enabled() -> bool { true }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct Config {
@@ -13,11 +14,13 @@ pub struct Config {
     pub voice_id: String,
     #[serde(default = "default_speed")]
     pub speed: f32,
+    #[serde(default = "default_enabled")]
+    pub enabled: bool,
 }
 
 impl Default for Config {
     fn default() -> Self {
-        Config { voice_id: default_voice(), speed: default_speed() }
+        Config { voice_id: default_voice(), speed: default_speed(), enabled: true }
     }
 }
 
