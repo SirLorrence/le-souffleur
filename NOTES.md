@@ -1,6 +1,6 @@
 # NOTES.md — deviations and failures during plan execution
 
-Plan: docs/plans/2026-12-17-rust-engine.md
+Plan: the v4 rust plan (completed, removed; see git history)
 
 ## P0 — spike: ort loads Kokoro and speaks
 

@@ -1,4 +1,4 @@
-//! P0 spike (plan docs/plans/2026-12-17-rust-engine.md): prove that `ort`
+//! P0 spike (plan the v4 rust plan (completed, removed; see NOTES.md and git history)): prove that `ort`
 //! loads the Kokoro graph and speaks.
 //!
 //! Loads `~/.cache/le-souffleur/kokoro-v1.0.onnx`, reads the `af_heart` voice

@@ -1,6 +1,6 @@
 //! Kokoro-1.0, in-process.
 //!
-//! Pipeline (plan `docs/plans/2026-12-17-rust-engine.md`, fact sheet):
+//! Pipeline (plan `the v4 rust plan (completed, removed; see NOTES.md and git history)`, fact sheet):
 //! misaki-rs G2P -> filter phonemes through the token table -> chunks of at
 //! most 510 phonemes -> `[0] + ids + [0]` through the ONNX graph -> float32
 //! samples joined with short silences between chunks.

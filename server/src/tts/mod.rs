@@ -1,6 +1,6 @@
 //! TTS engine dispatch.
 //!
-//! Plan `docs/plans/2026-12-17-rust-engine.md`: voice ids with the `kitten:`
+//! Plan `the v4 rust plan (completed, removed; see NOTES.md and git history)`: voice ids with the `kitten:`
 //! prefix are Kitten-TTS voices ([`kitten`]); every other id is a Kokoro
 //! voice ([`kokoro`). Both engines run in-process.
 

@@ -1,6 +1,6 @@
 //! Kitten-TTS 2 mini, in-process.
 //!
-//! Pipeline (plan `docs/plans/2026-12-17-rust-engine.md`, fact sheet):
+//! Pipeline (plan `the v4 rust plan (completed, removed; see NOTES.md and git history)`, fact sheet):
 //! G2P (misaki-rs for English, espeak-rs 0.1 for every other language) ->
 //! fold odd characters -> filter through `vocab.json` -> chunks of at most
 //! 510 tokens -> `[0] + ids + [10, 0]` through the ONNX graph -> clip,
