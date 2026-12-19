@@ -1,5 +1,5 @@
 // souffleur-speak — read the current selection (or clipboard) through the local server.
-// Press the hotkey while it is speaking: it stops.  Flags: --clip --voice ID --speed N --server URL
+// Press the hotkey while it is speaking: it stops.  Flags: --clip --text T --voice ID --speed N --server URL
 
 use std::env;
 use std::fs;
@@ -56,6 +56,7 @@ async fn main() {
         std::process::exit(0);
     }
     let mut clip = false;
+    let mut given_text: Option<String> = None;
     let mut voice = cfg.voice_id.clone();
     let mut speed = cfg.speed;
     let mut server = String::from("http://127.0.0.1:8000");
@@ -63,6 +64,7 @@ async fn main() {
     while let Some(a) = args.next() {
         match a.as_str() {
             "--clip" => clip = true,
+            "--text" => given_text = args.next(),
             "--voice" => voice = args.next().unwrap_or(voice),
             "--speed" => speed = args.next().and_then(|v| v.parse().ok()).unwrap_or(speed),
             "--server" => server = args.next().unwrap_or(server),
@@ -70,7 +72,7 @@ async fn main() {
         }
     }
 
-    let Some(text) = read_selection(clip) else {
+    let Some(text) = given_text.or_else(|| read_selection(clip)) else {
         eprintln!("le souffleur: nothing selected (is wl-clipboard installed?)");
         std::process::exit(1);
     };
