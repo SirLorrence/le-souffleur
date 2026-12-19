@@ -1,58 +1,148 @@
-chrome.runtime.onInstalled.addListener(() => {
-  chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: true }).catch(() => {});
-});
-
-chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
-  if (!message || message.type !== "capture") {
-    return false;
-  }
-
-  (async () => {
-    try {
-      const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
-      if (!tab || tab.id == null) {
-        sendResponse({ error: "Can't read this page type." });
-        return;
-      }
-
-      const results = await chrome.scripting.executeScript({
-        target: { tabId: tab.id },
-        func: () => ({
-          html: document.documentElement.outerHTML,
-          url: location.href,
-        }),
-      });
-
-      const result = results && results[0] && results[0].result;
-      if (!result) {
-        sendResponse({ error: "Can't read this page type." });
-        return;
-      }
-
-      sendResponse(result);
-    } catch (e) {
-      const detail = e && e.message ? e.message : String(e);
-      sendResponse({ error: "Can't read this page: " + detail });
-    }
-  })();
-
-  return true;
-});
+// background.js — message router, offscreen lifecycle, action click, context menus.
+// Existing flows (capture for clean-page extraction, selection read menu) unchanged.
 
 const READ_MENU_ID = "souffleur-read-selection";
+const PANEL_MENU_ID = "souffleur-open-panel";
+
+// The action click toggles the pill; the side panel lives on a context-menu item.
+// The old openPanelOnActionClick:true persisted across reloads, so disable it
+// explicitly (at every service-worker start, not just on install).
+chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: false }).catch(() => {});
 
 chrome.runtime.onInstalled.addListener(() => {
+  // The action click now toggles the pill; the side panel is behind a context-menu item.
+  // create() errors on duplicate ids across updates — swallow via lastError.
+  chrome.contextMenus.create({
+    id: PANEL_MENU_ID,
+    title: "Open le souffleur panel",
+    contexts: ["all"],
+  }, () => void chrome.runtime.lastError);
   chrome.contextMenus.create({
     id: READ_MENU_ID,
     title: "Read this with le souffleur",
     contexts: ["selection"],
-  });
+  }, () => void chrome.runtime.lastError);
+});
+
+chrome.action.onClicked.addListener(async (tab) => {
+  if (!tab || tab.id == null) return;
+  try {
+    await chrome.scripting.executeScript({ target: { tabId: tab.id }, files: ["content.js"] });
+    await chrome.tabs.sendMessage(tab.id, { type: "pill:toggle-visibility" });
+  } catch (err) {
+    // Restricted pages (chrome://, Web Store, …) reject injection — not actionable.
+    console.warn("souffleur: pill unavailable on this page", err && err.message ? err.message : err);
+  }
 });
 
 chrome.contextMenus.onClicked.addListener((info, tab) => {
-  if (info.menuItemId !== READ_MENU_ID || !tab || tab.id == null) return;
-  // No await before sidePanel.open: it must run inside the user gesture.
-  chrome.sidePanel.open({ tabId: tab.id }).catch(() => {});
-  chrome.storage.session.set({ "souffleur.pendingSelection": { tabId: tab.id } }).catch(() => {});
-  chrome.runtime.sendMessage({ type: "souffleur:readSelection", tabId: tab.id }).catch(() => {});
+  if (!tab || tab.id == null) return;
+  if (info.menuItemId === READ_MENU_ID) {
+    // No await before sidePanel.open: it must run inside the user gesture.
+    chrome.sidePanel.open({ tabId: tab.id }).catch(() => {});
+    chrome.storage.session.set({ "souffleur.pendingSelection": { tabId: tab.id } }).catch(() => {});
+    chrome.runtime.sendMessage({ type: "souffleur:readSelection", tabId: tab.id }).catch(() => {});
+    return;
+  }
+  if (info.menuItemId === PANEL_MENU_ID) {
+    chrome.sidePanel.open({ tabId: tab.id }).catch(() => {});
+  }
+});
+
+// Drop the pill session when its tab closes so audio never plays to a dead tab.
+// No-op when no offscreen document exists (i.e. nothing can be playing).
+chrome.tabs.onRemoved.addListener((tabId) => {
+  (async () => {
+    try {
+      const contexts = await chrome.runtime.getContexts({ contextTypes: ["OFFSCREEN_DOCUMENT"] });
+      if (!contexts.length) return;
+      await chrome.runtime.sendMessage({ target: "offscreen", type: "pill:dismiss", tabId });
+    } catch (_) { /* nothing to clean up */ }
+  })();
+});
+
+// --- offscreen document lifecycle (the pill's audio host) --------------------
+
+let offscreenReady = null;
+
+function ensureOffscreen() {
+  if (!offscreenReady) {
+    offscreenReady = (async () => {
+      const contexts = await chrome.runtime.getContexts({ contextTypes: ["OFFSCREEN_DOCUMENT"] });
+      if (contexts.length > 0) return;
+      await chrome.offscreen.createDocument({
+        url: "offscreen.html",
+        reasons: ["AUDIO_PLAYBACK"],
+        justification: "Play synthesized speech for the inline pill player.",
+      });
+    })().catch((err) => {
+      offscreenReady = null;
+      throw err;
+    });
+  }
+  return offscreenReady;
+}
+
+// --- message router ----------------------------------------------------------
+// target:"offscreen" → ensure the offscreen doc, forward with tabId filled from sender.
+// target:"tab"       → deliver to that tab only.
+// everything else    → legacy handling (capture for the clean-page path).
+
+chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
+  if (!message || typeof message.type !== "string") return false;
+
+  if (message.target === "offscreen") {
+    const tabId = sender.tab && sender.tab.id;
+    if (tabId == null) return false;
+    (async () => {
+      try {
+        await ensureOffscreen();
+        await chrome.runtime.sendMessage({ ...message, tabId });
+      } catch (err) {
+        console.warn("souffleur: offscreen relay failed", err && err.message ? err.message : err);
+      }
+    })();
+    return false;
+  }
+
+  if (message.target === "tab") {
+    if (typeof message.tabId !== "number") return false;
+    chrome.tabs.sendMessage(message.tabId, message).catch(() => {});
+    return false;
+  }
+
+  if (message.type === "capture") {
+    (async () => {
+      try {
+        const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+        if (!tab || tab.id == null) {
+          sendResponse({ error: "Can't read this page type." });
+          return;
+        }
+
+        const results = await chrome.scripting.executeScript({
+          target: { tabId: tab.id },
+          func: () => ({
+            html: document.documentElement.outerHTML,
+            url: location.href,
+          }),
+        });
+
+        const result = results && results[0] && results[0].result;
+        if (!result) {
+          sendResponse({ error: "Can't read this page type." });
+          return;
+        }
+
+        sendResponse(result);
+      } catch (e) {
+        const detail = e && e.message ? e.message : String(e);
+        sendResponse({ error: "Can't read this page: " + detail });
+      }
+    })();
+
+    return true;
+  }
+
+  return false;
 });
