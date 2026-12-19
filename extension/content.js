@@ -168,6 +168,7 @@
   let pill = null; // { host, timeEl, playBtn, speedBtn, voiceBtn, popup, closeBtn }
   let pillShown = false;
   let pillPrepared = false;
+  let pillPrepareTimer = 0; // fallback: if no pill:state arrives after prepare, allow retry
   let pillState = { state: "idle", speed: 1, engineId: "", voiceId: "", remainingSec: 0, totalSec: 0, voices: [] };
   let pillFlashTimer = 0;
   let hoverHost = null;
@@ -258,14 +259,21 @@
     return p;
   }
 
+  function armPrepareTimeout() {
+    // If a prepare is lost entirely (offscreen never responds), unblock the
+    // next click so it retries prepare instead of toggling a missing session.
+    clearTimeout(pillPrepareTimer);
+    pillPrepareTimer = setTimeout(() => { pillPrepared = false; }, 4000);
+  }
+
   function onPillPlay() {
     ensureRegistry();
     if (!pillPrepared) {
       const segsOut = buildMap();
       if (segsOut.length === 0) { flashPillTime(); return; }
       pillPrepared = true;
-      sendOffscreen({ type: "pill:prepare", segments: segsOut, hasSelection: !!selectionSpan() });
-      sendOffscreen({ type: "pill:toggle" });
+      armPrepareTimeout();
+      sendOffscreen({ type: "pill:prepare", segments: segsOut, play: true });
       return;
     }
     sendOffscreen({ type: "pill:toggle" });
@@ -280,11 +288,16 @@
     sendOffscreen({ type: "pill:set-speed", speed: next });
   }
 
+  let voiceSig = null; // last-rendered signature of voices+selection; avoids re-rendering (and detaching nodes) on every 1 Hz state broadcast
+
   function renderVoicePopup() {
     if (!pill) return;
     const popup = pill.popup;
-    popup.textContent = "";
     const voices = Array.isArray(pillState.voices) ? pillState.voices : [];
+    const sig = JSON.stringify([voices, pillState.engineId, pillState.voiceId]);
+    if (sig === voiceSig) return;
+    voiceSig = sig;
+    popup.textContent = "";
     if (!voices.length) {
       const div = document.createElement("div");
       div.className = "empty";
@@ -335,6 +348,7 @@
 
   function onPillState(msg) {
     if (!pill) return;
+    clearTimeout(pillPrepareTimer);
     const prev = pillState;
     const next = {
       state: typeof msg.state === "string" ? msg.state : "idle",
@@ -346,7 +360,11 @@
       voices: Array.isArray(msg.voices) ? msg.voices : prev.voices,
     };
     pillState = next;
+    // Offscreen reports whether a session actually exists; a failed/lost
+    // prepare broadcasts hasSession:false so this click path can retry prepare.
+    if (typeof msg.hasSession === "boolean") pillPrepared = msg.hasSession;
     if (next.state === "ended") pill.timeEl.textContent = fmtClock(next.totalSec);
+    else if (next.state === "error") { pill.timeEl.textContent = "—:—"; flashPillTime(); }
     else if (!pillPrepared && !(next.totalSec > 0)) pill.timeEl.textContent = "–:–";
     else pill.timeEl.textContent = fmtClock(next.remainingSec);
     const playing = next.state === "playing";
@@ -373,7 +391,21 @@
     pill = buildPill();
     pillShown = true;
     pillPrepared = false;
+    voiceSig = null;
     pillState = { state: "idle", speed: 1, engineId: "", voiceId: "", remainingSec: 0, totalSec: 0, voices: [] };
+    // Seed the speed label from storage so a fresh pill doesn't flash "1×";
+    // the offscreen broadcast will confirm (and owns the value from then on).
+    try {
+      chrome.storage.local.get(["pill.speed"], (o) => {
+        const v = o && Number(o["pill.speed"]);
+        if (pill && Number.isFinite(v) && v > 0 && pillState.speed === 1 && pillState.state === "idle") {
+          // Clamp/round like offscreen loadPersisted so the label matches the session.
+          const cv = Math.round(Math.min(4.5, Math.max(0.5, v)) * 100) / 100;
+          pillState.speed = cv;
+          pill.speedBtn.textContent = fmtSpeed(cv);
+        }
+      });
+    } catch (_) { /* storage unavailable — the offscreen broadcast corrects shortly */ }
     buildMap(); // prime element references for hover/click affordances
     sendOffscreen({ type: "pill:request-state" });
   }
@@ -382,6 +414,8 @@
     sendOffscreen({ type: "pill:dismiss" });
     if (pill) { pill.host.remove(); pill = null; }
     pillPrepared = false;
+    voiceSig = null;
+    clearTimeout(pillPrepareTimer);
     pillShown = false;
     setHoverVisible(false);
   }
@@ -497,7 +531,7 @@
   function playFromSeg(segId) {
     ensureRegistry();
     const segsOut = buildMap();
-    if (segsOut.length) pillPrepared = true;
+    if (segsOut.length) { pillPrepared = true; armPrepareTimeout(); }
     sendOffscreen({ type: "pill:play-from", segId, segments: segsOut });
   }
 

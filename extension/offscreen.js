@@ -14,8 +14,10 @@ import { Player } from "./lib/player.js";
 import { buildEngines, voiceOptions, parseVoiceValue } from "./lib/tts/engines.js";
 import { splitWords } from "./lib/tts/timing.js";
 
-const SPEEDS = [0.5, 0.75, 1, 1.25, 1.5, 1.75, 2, 2.5, 3, 4, 4.5];
 const WORDS_PER_SECOND = 2.5;
+// A session created this soon after a navigation started belongs to the new page;
+// an in-flight dismiss stamped with that navigation must not delete it.
+const DISMISS_GRACE_MS = 1000;
 
 // tabId -> session {segments, segWordCounts, totalWords, speed, engineId, voiceId,
 //                    byId, engines, groups, state, currentIndex, lastWord, player}
@@ -47,7 +49,10 @@ async function loadPersisted() {
   try {
     const o = await chrome.storage.local.get(["pill.speed", "pill.voice"]);
     let speed = Number(o["pill.speed"]);
-    if (!SPEEDS.includes(speed)) speed = 1;
+    // Accept any finite rate in the slider range (the panel persists 0.1 steps,
+    // e.g. 1.3, which is not a pill-step speed); clamp + round, don't reset.
+    if (!Number.isFinite(speed)) speed = 1;
+    else speed = Math.round(Math.min(4.5, Math.max(0.5, speed)) * 100) / 100;
     const voice = typeof o["pill.voice"] === "string" ? o["pill.voice"] : null;
     return { speed, voice };
   } catch (_) {
@@ -55,9 +60,9 @@ async function loadPersisted() {
   }
 }
 
-function persist(key, value) {
+async function persist(key, value) {
   try {
-    chrome.storage.local.set({ [key]: value }).catch(() => {});
+    await chrome.storage.local.set({ [key]: value });
   } catch (_) { /* storage unavailable — non-fatal */ }
 }
 
@@ -69,7 +74,7 @@ function totalSeconds(s) {
 
 function remainingSeconds(s) {
   if (s.state === "ended") return 0;
-  if (s.state === "idle") return totalSeconds(s);
+  if (s.state === "idle" || s.state === "error") return totalSeconds(s);
   let words = 0;
   for (let i = s.currentIndex + 1; i < s.segWordCounts.length; i++) words += s.segWordCounts[i];
   const cur = s.segWordCounts[s.currentIndex] || 0;
@@ -92,6 +97,7 @@ async function broadcastState(tabId) {
       type: "pill:state", state: s.state, speed: s.speed,
       engineId: s.engineId || "", voiceId: s.voiceId || "",
       remainingSec: remainingSeconds(s), totalSec: totalSeconds(s), voices,
+      hasSession: true,
     };
   } else {
     const persisted = await loadPersisted();
@@ -100,6 +106,7 @@ async function broadcastState(tabId) {
       type: "pill:state", state: "idle", speed: persisted.speed,
       engineId: parsed ? parsed.engineId : "", voiceId: parsed ? parsed.voiceId : "",
       remainingSec: 0, totalSec: 0, voices,
+      hasSession: false,
     };
   }
   sendToTab(tabId, msg);
@@ -143,7 +150,7 @@ async function createSession(tabId, segments) {
   const session = {
     segments, segWordCounts, totalWords, speed, byId, engines, groups,
     engineId, voiceId,
-    state: "idle", currentIndex: 0, lastWord: -1,
+    state: "idle", currentIndex: 0, lastWord: -1, createdAt: Date.now(),
   };
 
   const player = new Player(segments, {
@@ -171,10 +178,48 @@ async function createSession(tabId, segments) {
   return session;
 }
 
+// An engine is usable when the session resolved one (mirrors Player.playFrom's own fallback).
+function usableEngine(s) {
+  return (s.engineId && s.byId.get(s.engineId)) || s.engines[0] || null;
+}
+
+// Start playback from `fromIndex`. When no engine is usable, enter an explicit
+// "error" state (broadcast to the pill) instead of "playing" — otherwise the pill
+// would show a pause icon over dead audio with no way to tell.
+function beginPlayback(tabId, s, fromIndex) {
+  if (!usableEngine(s)) {
+    s.state = "error";
+    broadcastState(tabId);
+    return false;
+  }
+  s.currentIndex = fromIndex;
+  s.lastWord = -1;
+  s.player.playFrom(fromIndex);
+  s.state = "playing";
+  broadcastState(tabId);
+  return true;
+}
+
 async function handlePrepare(tabId, msg) {
   const segments = sanitizeSegments(msg.segments);
   if (!segments.length) { await broadcastState(tabId); return; }
-  await createSession(tabId, segments);
+  let session;
+  try {
+    session = await createSession(tabId, segments);
+  } catch (err) {
+    // Report the failure so the pill can render it and drop its optimistic
+    // prepared flag — the next click retries prepare instead of toggling a
+    // session that never got created.
+    console.warn("souffleur offscreen: prepare failed", err);
+    sendToTab(tabId, {
+      type: "pill:state", state: "error", speed: 1,
+      engineId: "", voiceId: "", remainingSec: 0, totalSec: 0, voices: [],
+      hasSession: false,
+    });
+    return;
+  }
+  // play:true folds playback into prepare (single round trip).
+  if (msg.play === true) { beginPlayback(tabId, session, 0); return; }
   await broadcastState(tabId);
 }
 
@@ -186,35 +231,44 @@ async function handlePlayFrom(tabId, msg) {
   if (!session) {
     const segments = sanitizeSegments(msg.segments);
     if (!segments.length) return;
-    session = await createSession(tabId, segments);
+    try {
+      session = await createSession(tabId, segments);
+    } catch (err) {
+      console.warn("souffleur offscreen: play-from prepare failed", err);
+      sendToTab(tabId, {
+        type: "pill:state", state: "error", speed: 1,
+        engineId: "", voiceId: "", remainingSec: 0, totalSec: 0, voices: [],
+        hasSession: false,
+      });
+      return;
+    }
   }
   const idx = startId ? session.segments.findIndex((s) => s.id === startId) : 0;
   const target = idx >= 0 ? idx : 0;
-  session.currentIndex = target;
-  session.lastWord = -1;
-  session.player.playFrom(target);
-  session.state = "playing";
-  broadcastState(tabId);
+  beginPlayback(tabId, session, target);
 }
 
 function handleToggle(tabId) {
   const s = sessions.get(tabId);
   if (!s) { broadcastState(tabId); return; }
+  if (!usableEngine(s)) {
+    // No engine: broadcast the error state rather than enter "playing".
+    s.state = "error";
+    broadcastState(tabId);
+    return;
+  }
   const p = s.player;
-  if (s.state === "playing") { p.pause(); s.state = "paused"; }
-  else if (s.state === "paused") { p.play(); s.state = "playing"; }
-  else if (s.state === "ended") { s.currentIndex = 0; s.lastWord = -1; p.playFrom(0); s.state = "playing"; }
-  else { p.play(); s.state = "playing"; }
-  broadcastState(tabId);
+  if (s.state === "playing") { p.pause(); s.state = "paused"; broadcastState(tabId); return; }
+  if (s.state === "paused") { p.play(); s.state = "playing"; broadcastState(tabId); return; }
+  beginPlayback(tabId, s, s.state === "ended" ? 0 : (s.currentIndex || 0));
 }
 
 async function handleSetSpeed(tabId, msg) {
   let v = Number(msg.speed);
   if (!Number.isFinite(v)) return;
-  if (!SPEEDS.includes(v)) {
-    v = SPEEDS.reduce((a, b) => (Math.abs(b - v) < Math.abs(a - v) ? b : a));
-  }
-  persist("pill.speed", v);
+  // Accept any finite rate in the slider range (e.g. a panel-set 1.3); don't snap to pill steps.
+  v = Math.round(Math.min(4.5, Math.max(0.5, v)) * 100) / 100;
+  await persist("pill.speed", v);
   const s = sessions.get(tabId);
   if (s) {
     s.speed = v;
@@ -234,15 +288,23 @@ async function handleSetVoice(tabId, msg) {
     return;
   }
   if (!voiceExists(groups, engineId, voiceId)) return;
-  persist("pill.voice", engineId + ":" + voiceId);
+  await persist("pill.voice", engineId + ":" + voiceId);
   const s = sessions.get(tabId);
   if (s) { s.engineId = engineId; s.voiceId = voiceId; }
   await broadcastState(tabId);
 }
 
-function handleDismiss(tabId) {
+// A dismiss stamped with navTime (the moment a navigation started) must not
+// delete a session created for the NEW page: if prepare beat the in-flight
+// dismiss, the fresh session's createdAt lands just after navTime.
+function handleDismiss(tabId, msg) {
   const s = sessions.get(tabId);
   if (s) {
+    const navTime = Number(msg && msg.navTime);
+    if (Number.isFinite(navTime) && typeof s.createdAt === "number"
+        && s.createdAt >= navTime && s.createdAt - navTime <= DISMISS_GRACE_MS) {
+      return; // fresh session from the new page — spare it
+    }
     try { s.player.stop(); } catch (_) { /* already stopped */ }
     sessions.delete(tabId);
   }
@@ -250,6 +312,10 @@ function handleDismiss(tabId) {
 }
 
 // --- message entry point --------------------------------------------------------
+
+// Serialize messages per tab — handlers are async and would otherwise race
+// (e.g. pill:toggle running before pill:prepare created the session).
+const tabQueues = new Map();
 
 chrome.runtime.onMessage.addListener((msg) => {
   if (!msg || msg.target !== "offscreen" || typeof msg.type !== "string") return false;
@@ -262,12 +328,15 @@ chrome.runtime.onMessage.addListener((msg) => {
       case "pill:toggle": return handleToggle(tabId);
       case "pill:set-speed": return handleSetSpeed(tabId, msg);
       case "pill:set-voice": return handleSetVoice(tabId, msg);
-      case "pill:dismiss": return handleDismiss(tabId);
+      case "pill:dismiss": return handleDismiss(tabId, msg);
       case "pill:request-state": return broadcastState(tabId);
       default: return undefined;
     }
   };
-  run().catch((err) => console.warn("souffleur offscreen:", err));
+  const prev = tabQueues.get(tabId) || Promise.resolve();
+  const next = prev.then(run, run).catch((err) => console.warn("souffleur offscreen:", err));
+  tabQueues.set(tabId, next);
+  next.finally(() => { if (tabQueues.get(tabId) === next) tabQueues.delete(tabId); });
   return false;
 });
 

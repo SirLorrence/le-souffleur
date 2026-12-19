@@ -7,7 +7,14 @@ const PANEL_MENU_ID = "souffleur-open-panel";
 // The action click toggles the pill; the side panel lives on a context-menu item.
 // The old openPanelOnActionClick:true persisted across reloads, so disable it
 // explicitly (at every service-worker start, not just on install).
-chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: false }).catch(() => {});
+// Guarded: on Chrome < 114 chrome.sidePanel is undefined and a synchronous
+// TypeError here would kill every listener registration below.
+try {
+  const p = chrome.sidePanel && typeof chrome.sidePanel.setPanelBehavior === "function"
+    ? chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: false })
+    : null;
+  if (p && typeof p.catch === "function") p.catch(() => {});
+} catch (_) { /* side panel unavailable — pill still works */ }
 
 chrome.runtime.onInstalled.addListener(() => {
   // The action click now toggles the pill; the side panel is behind a context-menu item.
@@ -49,16 +56,31 @@ chrome.contextMenus.onClicked.addListener((info, tab) => {
   }
 });
 
-// Drop the pill session when its tab closes so audio never plays to a dead tab.
+// Drop the pill session when its tab closes so audio never plays to a dead tab,
+// and when the tab navigates/reloads so a fresh page gets fresh state (e.g. the
+// persisted speed) instead of a stale orphaned session from the departed page.
 // No-op when no offscreen document exists (i.e. nothing can be playing).
-chrome.tabs.onRemoved.addListener((tabId) => {
+// navTime (set only for navigation dismissals) lets the offscreen spare sessions
+// created by the NEW page right after the navigation started — otherwise an
+// in-flight dismiss could delete a session prepared in the same navigation tick.
+function dismissPillSession(tabId, navTime) {
   (async () => {
     try {
       const contexts = await chrome.runtime.getContexts({ contextTypes: ["OFFSCREEN_DOCUMENT"] });
       if (!contexts.length) return;
-      await chrome.runtime.sendMessage({ target: "offscreen", type: "pill:dismiss", tabId });
+      const msg = { target: "offscreen", type: "pill:dismiss", tabId };
+      if (typeof navTime === "number") msg.navTime = navTime;
+      await chrome.runtime.sendMessage(msg);
     } catch (_) { /* nothing to clean up */ }
   })();
+}
+
+chrome.tabs.onRemoved.addListener((tabId) => {
+  dismissPillSession(tabId);
+});
+
+chrome.tabs.onUpdated.addListener((tabId, changeInfo) => {
+  if (changeInfo.status === "loading") dismissPillSession(tabId, Date.now());
 });
 
 // --- offscreen document lifecycle (the pill's audio host) --------------------
