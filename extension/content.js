@@ -161,6 +161,16 @@
   const HOVER_HOST_ID = "souffleur-readfrom-host";
   const PILL_SPEEDS = [0.5, 0.75, 1, 1.25, 1.5, 1.75, 2, 2.5, 3, 4, 4.5];
 
+  // Next playback rate strictly above `cur`, wrapping to the first step at the
+  // top. Comparison-based, not an index lookup: the panel can persist off-step
+  // rates (e.g. 1.3) which indexOf would miss and snap back onto the step grid.
+  function nextSpeedStep(cur) {
+    let c = Number(cur);
+    if (!Number.isFinite(c)) c = 1;
+    for (const s of PILL_SPEEDS) if (s > c) return s;
+    return PILL_SPEEDS[0];
+  }
+
   const SVG_PLAY = '<svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor" aria-hidden="true"><path d="M8 5v14l11-7z"/></svg>';
   const SVG_PAUSE = '<svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor" aria-hidden="true"><path d="M7 5h3.6v14H7zM13.4 5H17v14h-3.6z"/></svg>';
   const SVG_SPEAKER = '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" aria-hidden="true"><path d="M4 9.5v5h3.5L12 18.6V5.4L7.5 9.5H4z" fill="currentColor"/><path d="M15.3 9.2a4 4 0 0 1 0 5.6M17.8 6.7a7.4 7.4 0 0 1 0 10.6" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>';
@@ -280,9 +290,7 @@
   }
 
   function onPillSpeed() {
-    const cur = PILL_SPEEDS.indexOf(pillState.speed);
-    const base = cur === -1 ? PILL_SPEEDS.indexOf(1) : cur;
-    const next = PILL_SPEEDS[(base + 1) % PILL_SPEEDS.length];
+    const next = nextSpeedStep(pillState.speed);
     pillState.speed = next;
     if (pill) pill.speedBtn.textContent = fmtSpeed(next);
     sendOffscreen({ type: "pill:set-speed", speed: next });

@@ -160,7 +160,7 @@ async function createSession(tabId, segments) {
       session.currentIndex = player.index;
       session.lastWord = -1;
       sendToTab(tabId, { type: "souffleur:begin", segId: seg.id });
-      broadcastState(tabId);
+      enqueueTab(tabId, () => broadcastState(tabId));
     },
     onWord: (seg, i) => {
       session.lastWord = i;
@@ -169,7 +169,7 @@ async function createSession(tabId, segments) {
     onEnded: () => {
       session.state = "ended";
       sendToTab(tabId, { type: "souffleur:stop" });
-      broadcastState(tabId);
+      enqueueTab(tabId, () => broadcastState(tabId));
     },
   });
   player.setSpeed(speed);
@@ -211,8 +211,9 @@ async function handlePrepare(tabId, msg) {
     // prepared flag — the next click retries prepare instead of toggling a
     // session that never got created.
     console.warn("souffleur offscreen: prepare failed", err);
+    const persistedSpeed = await loadPersisted().then((p) => p.speed);
     sendToTab(tabId, {
-      type: "pill:state", state: "error", speed: 1,
+      type: "pill:state", state: "error", speed: persistedSpeed,
       engineId: "", voiceId: "", remainingSec: 0, totalSec: 0, voices: [],
       hasSession: false,
     });
@@ -235,8 +236,9 @@ async function handlePlayFrom(tabId, msg) {
       session = await createSession(tabId, segments);
     } catch (err) {
       console.warn("souffleur offscreen: play-from prepare failed", err);
+      const persistedSpeed = await loadPersisted().then((p) => p.speed);
       sendToTab(tabId, {
-        type: "pill:state", state: "error", speed: 1,
+        type: "pill:state", state: "error", speed: persistedSpeed,
         engineId: "", voiceId: "", remainingSec: 0, totalSec: 0, voices: [],
         hasSession: false,
       });
@@ -313,9 +315,18 @@ function handleDismiss(tabId, msg) {
 
 // --- message entry point --------------------------------------------------------
 
-// Serialize messages per tab — handlers are async and would otherwise race
-// (e.g. pill:toggle running before pill:prepare created the session).
+// Serialize per tab — async handlers would otherwise race (e.g. pill:toggle
+// before pill:prepare created the session). The 1 Hz countdown and player
+// callbacks share this queue so their broadcasts can never interleave with a
+// message handler and land out of order.
 const tabQueues = new Map();
+
+function enqueueTab(tabId, run) {
+  const prev = tabQueues.get(tabId) || Promise.resolve();
+  const next = prev.then(run, run).catch((err) => console.warn("souffleur offscreen:", err));
+  tabQueues.set(tabId, next);
+  next.finally(() => { if (tabQueues.get(tabId) === next) tabQueues.delete(tabId); });
+}
 
 chrome.runtime.onMessage.addListener((msg) => {
   if (!msg || msg.target !== "offscreen" || typeof msg.type !== "string") return false;
@@ -333,16 +344,14 @@ chrome.runtime.onMessage.addListener((msg) => {
       default: return undefined;
     }
   };
-  const prev = tabQueues.get(tabId) || Promise.resolve();
-  const next = prev.then(run, run).catch((err) => console.warn("souffleur offscreen:", err));
-  tabQueues.set(tabId, next);
-  next.finally(() => { if (tabQueues.get(tabId) === next) tabQueues.delete(tabId); });
+  enqueueTab(tabId, run);
   return false;
 });
 
-// 1 Hz countdown for tabs with an active player.
+// 1 Hz countdown for tabs with an active player — queued like message-handler
+// broadcasts so a tick can't deliver a stale s.speed after a set-speed.
 setInterval(() => {
   for (const [tabId, s] of sessions) {
-    if (s.state === "playing") broadcastState(tabId).catch(() => {});
+    if (s.state === "playing") enqueueTab(tabId, () => broadcastState(tabId));
   }
 }, 1000);
