@@ -1,4 +1,4 @@
-// souffleur-tray — StatusNotifierItem widget: Voice ▸, Speed ▸, Read selection, Quit.
+// souffleur-tray — StatusNotifierItem widget: Voice ▸, Speed ▸, Preview voice, Read selection, Quit.
 use ksni::menu::{RadioGroup, RadioItem, StandardItem, SubMenu};
 use ksni::{Icon, MenuItem, Tray, TrayMethods};
 use souffleur_server::{config, state};
@@ -37,6 +37,7 @@ fn dot_icon(enabled: bool) -> Icon {
 
 const SPEEDS: [f32; 6] = [0.75, 1.0, 1.25, 1.5, 1.75, 2.0];
 const PROVIDERS_URL: &str = "http://127.0.0.1:8000/tts/providers";
+const PREVIEW_TEXT: &str = "Hello, I'm le souffleur. This is how I sound at this speed.";
 
 /// (voice_id for /speak, label) from /tts/providers; four Kokoro presets as fallback.
 async fn provider_voices() -> Vec<(String, String)> {
@@ -172,6 +173,17 @@ impl Tray for SouffleurTray {
             }
             .into(),
             MenuItem::Separator,
+            StandardItem {
+                label: "Preview voice".into(),
+                activate: Box::new(|this: &mut Self| {
+                    if this.cfg.enabled {
+                        let speed = this.cfg.speed.to_string();
+                        run_speak(&["--text", PREVIEW_TEXT, "--voice", &this.cfg.voice_id, "--speed", &speed]);
+                    }
+                }),
+                ..Default::default()
+            }
+            .into(),
             StandardItem {
                 label: "Read selection".into(),
                 activate: Box::new(|this: &mut Self| {
