@@ -15,7 +15,8 @@ use tower_http::services::ServeDir;
 // Forces the bin to link the souffleur_server lib rlib so the package build script's
 // `-l sonic -l pcaudio` (server/build.rs, espeak-rs-sys workaround) reaches this unit.
 // cargo 1.99.1 only propagates those flags via rlib metadata to consumers of the lib;
-// a sibling bin that never uses the lib would fail to link. T7.2 uses `config` for real.
+// a sibling bin that never uses the lib would fail to link. The function-item binding
+// below counts as a real use: it keeps the rlib (and its native link flags) linked.
 use souffleur_server::config;
 
 mod arxiv;
@@ -319,6 +320,9 @@ async fn post_synthesize_timing(Json(body): Json<SynthBody>) -> Response {
 
 #[tokio::main]
 async fn main() {
+    // Function-item binding: counts as a use of the lib, keeping the rlib (and its
+    // rlib-propagated native link flags, see above) linked without a runtime call.
+    let _keep_lib_linked = config::config_path;
     let frontend_dir =
         env::var("SOUFFLEUR_FRONTEND").unwrap_or_else(|_| "../frontend".to_string());
     let port = env::var("SOUFFLEUR_PORT").unwrap_or_else(|_| "8000".to_string());

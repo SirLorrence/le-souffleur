@@ -384,3 +384,44 @@ next to the other frontend/js copies. The module's relative import
   machine was ~full earlier (see P5), so the cuda build was only
   `cargo check --features cuda`ed, not run. GPU inference itself was last
   verified 2026-12-17 (see P5).
+- Installer fixes (2026-12-20): running `./install.sh` non-interactively used
+  to "succeed" while installing *nothing* — dialoguer's `interact()` fails
+  without a TTY and `unwrap_or_default()` turned that into an empty
+  selection, so only the installer binary itself was refreshed. Installer
+  now refuses to run without a TTY unless `--yes` is passed (accepts all
+  defaults: all components, current voice/speed kept, no model download),
+  unknown flags are rejected, and a failed prompt exits 2 instead of
+  defaulting. Also fixed: binaries and provider .so's are now installed via
+  copy-to-temp + rename(2) — the old plain `fs::copy` failed silently with
+  ETXTBSY when souffleur-server/souffleur-tray were running, so the install
+  reported success but kept the old binaries; provider libs (dlopen'ed by
+  the running server) are covered by the same fix. CUDA is auto-detected
+  via nvidia-smi (`--cuda` / `--no-cuda` to override); the CUDA provider
+  libs are found in ort's download cache (`~/.cache/ort.pyke.io/dfbin/...`)
+  instead of only target/release, where they never land, so the
+  "CUDA stays disabled" note no longer appears on every install.
+- Install is now ollama-style (2026-12-20): plain `./install.sh` does a clean,
+  unattended install — builds (CUDA auto-detected), stops the running
+  souffleur-server, atomically replaces all binaries + provider libs, (re)writes
+  the systemd unit and enables --now, restarts the tray (kill + respawn, only
+  with a graphical session), re-registers the native messaging host, rebuilds
+  the extension, keeps config/models/language filter. Exits 1 if the build or
+  any binary copy fails; build failure aborts before anything is touched.
+  `--interactive` keeps the old wizard; `--with-models` downloads all models;
+  `--cuda`/`--no-cuda` override detection; the old `--yes` is accepted and
+  ignored. `interactive` mode also gained the same atomic-install path.
+- Install entry-point UX (2026-12-20, round 2): plain `./install.sh` in a terminal
+  now runs the interactive wizard again (that's what users expect from a TTY).
+  Non-TTY (scripts/CI) or `--yes` gets the unattended ollama-style clean install.
+  The wizard also got: language multi-select defaults to the current
+  ~/.cache/le-souffleur/languages filter instead of all-16, it restarts the
+  systemd service after install (previously you kept running the old binary),
+  and the tray is respawned with setsid so it survives the installer exiting
+  (it was dying via SIGHUP when the session ended).
+- Installer browser launch (2026-12-20): "Open chrome://extensions?" used xdg-open,
+  which fails on this machine (no x-www-browser/firefox/etc. on PATH) and spewed errors.
+  Now opens via probe order: $BROWSER → brave/brave-browser/google-chrome(-stable)/chromium
+  on PATH → /opt/brave-bin/brave, /opt/google/chrome/google-chrome → flatpak
+  (com.brave.Browser / com.google.Chrome / org.chromium.Chromium, verified installed).
+  Detached (setsid, stdio null) via shared spawn_detached helper; falls back to a
+  printed note if nothing is found. Verified end-to-end: opened in brave.
