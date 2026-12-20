@@ -15,6 +15,7 @@ window.SOUFFLEUR_ORT_URL = chrome.runtime.getURL("lib/vendor/ort/");
 import { Player } from "./lib/player.js";
 import { buildEngines, voiceOptions, parseVoiceValue } from "./lib/tts/engines.js";
 import { splitWords } from "./lib/tts/timing.js";
+import { fetchRemoteConfig, pushRemoteConfig, configVoiceToValue, valueToConfigVoice } from "./lib/remote-config.js";
 
 const WORDS_PER_SECOND = 2.5;
 // A session created this soon after a navigation started belongs to the new page;
@@ -53,20 +54,36 @@ function sendToTab(tabId, msg) {
 // pill:storage-get / pill:storage-set with an allowlist of keys.
 const PREF_KEYS = ["pill.speed", "pill.voice"];
 
+const clampSpeedVal = (v) => Math.round(Math.min(2, Math.max(0.5, v)) * 100) / 100;
+
+// Speed/voice persisted in pill.speed / pill.voice, with ~/.config/souffleur/config.toml
+// (via the server's /config) taking precedence: the tray widget and the CLI edit
+// that file, so it is the shared source of truth when both are installed.
 async function loadPersisted() {
+  let speed = 1;
+  let voice = null;
   try {
     const o = (await chrome.runtime.sendMessage({ target: "bg", type: "pill:storage-get", keys: PREF_KEYS })) || {};
-    let speed = Number(o["pill.speed"]);
     // Accept any finite rate in the slider range (the panel persists 0.1 steps,
     // e.g. 1.3, which is not a pill-step speed); clamp + round, don't reset.
-    if (!Number.isFinite(speed)) speed = 1;
-    else speed = Math.round(Math.min(2, Math.max(0.5, speed)) * 100) / 100;
-    const voice = typeof o["pill.voice"] === "string" ? o["pill.voice"] : null;
-    return { speed, voice };
+    const s = Number(o["pill.speed"]);
+    if (Number.isFinite(s)) speed = clampSpeedVal(s);
+    if (typeof o["pill.voice"] === "string") voice = o["pill.voice"];
   } catch (_) {
-    // SW asleep/unreachable — fall back to defaults, never throw into callers.
-    return { speed: 1, voice: null };
+    // SW asleep/unreachable — fall through to the remote config before giving up.
   }
+  // Browser-only voices (Web Speech / in-browser Kokoro) can't round-trip
+  // through the shared config — keep the local choice rather than overriding it.
+  const localIsBrowserOnly = voice && valueToConfigVoice(voice) === null;
+  const remote = await fetchRemoteConfig();
+  if (remote) {
+    if (remote.speed !== null) speed = clampSpeedVal(remote.speed);
+    if (remote.voiceId && !localIsBrowserOnly) {
+      const value = configVoiceToValue(remote.voiceId);
+      if (value) voice = value;
+    }
+  }
+  return { speed, voice };
 }
 
 async function savePref(key, value) {
@@ -163,6 +180,10 @@ async function createSession(tabId, segments) {
     engineId, voiceId,
     state: "idle", currentIndex: 0, lastWord: -1, createdAt: Date.now(),
   };
+  // Mirror the effective choice back into pill prefs so the side panel and the
+  // next pill session agree (no-op values cost nothing).
+  savePref("pill.speed", speed);
+  if (engineId && voiceId) savePref("pill.voice", `${engineId}:${voiceId}`);
 
   const player = new Player(segments, {
     getEngine: () => (session.engineId && session.byId.get(session.engineId)) || session.engines[0] || null,
@@ -282,6 +303,7 @@ async function handleSetSpeed(tabId, msg) {
   // Accept any finite rate in the slider range (e.g. a panel-set 1.3); don't snap to pill steps.
   v = Math.round(Math.min(2, Math.max(0.5, v)) * 100) / 100;
   await savePref("pill.speed", v);
+  pushRemoteConfig({ speed: v }); // tray + CLI
   const s = sessions.get(tabId);
   if (s) {
     s.speed = v;
@@ -302,6 +324,7 @@ async function handleSetVoice(tabId, msg) {
   }
   if (!voiceExists(groups, engineId, voiceId)) return;
   await savePref("pill.voice", engineId + ":" + voiceId);
+  pushRemoteConfig({ voiceValue: engineId + ":" + voiceId }); // tray + CLI
   const s = sessions.get(tabId);
   if (s) { s.engineId = engineId; s.voiceId = voiceId; }
   await broadcastState(tabId);
@@ -358,6 +381,40 @@ chrome.runtime.onMessage.addListener((msg) => {
   enqueueTab(tabId, run);
   return false;
 });
+
+// Tray/CLI → in-flight sessions: poll the shared config; apply speed to the
+// live player and voice from the next sentence. Only while sessions exist.
+async function applyRemoteToSessions() {
+  if (sessions.size === 0) return;
+  const remote = await fetchRemoteConfig();
+  if (!remote) return;
+  let wroteSpeed = null;
+  let wroteVoice = null;
+  for (const [tabId, s] of sessions) {
+    let changed = false;
+    if (remote.speed !== null) {
+      const v = clampSpeedVal(remote.speed);
+      if (Math.abs(v - s.speed) > 0.001) { s.speed = v; s.player.setSpeed(v); changed = true; wroteSpeed = v; }
+    }
+    if (remote.voiceId) {
+      // Skip sessions pinned to a browser-only engine — the tray can't express it.
+      const localOnly = s.engineId && valueToConfigVoice(`${s.engineId}:${s.voiceId}`) === null;
+      const value = localOnly ? null : configVoiceToValue(remote.voiceId);
+      const parsed = value ? parseVoiceValue(value) : null;
+      if (parsed && (parsed.engineId !== s.engineId || parsed.voiceId !== s.voiceId)
+          && voiceExists(s.groups, parsed.engineId, parsed.voiceId)) {
+        s.engineId = parsed.engineId;
+        s.voiceId = parsed.voiceId;
+        changed = true;
+        wroteVoice = value;
+      }
+    }
+    if (changed) enqueueTab(tabId, () => broadcastState(tabId));
+  }
+  if (wroteSpeed !== null) savePref("pill.speed", wroteSpeed);
+  if (wroteVoice) savePref("pill.voice", wroteVoice);
+}
+setInterval(() => { applyRemoteToSessions().catch(() => {}); }, 2000);
 
 // 1 Hz countdown for tabs with an active player — queued like message-handler
 // broadcasts so a tick can't deliver a stale s.speed after a set-speed.

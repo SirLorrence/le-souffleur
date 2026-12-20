@@ -211,6 +211,39 @@ code 1; a disabled config exits silently. While it runs it writes
 `$XDG_RUNTIME_DIR/souffleur-speak.state` (`buffering`, then `speaking`); the
 tray polls that file to show its state.
 
+## Keeping the tray and the browser in sync
+
+The tray widget and the CLI edit `~/.config/souffleur/config.toml`; the browser
+extension keeps voice and speed in `localStorage` / `chrome.storage.local`. To
+keep the two in lockstep, the server re-exposes the config file on HTTP:
+
+- `GET /config` → `{voice_id, speed, enabled, device}`
+- `POST /config` with `{"voice_id"?, "speed"?}` → merges into the file; the other
+  keys are left untouched. Speed must be finite and within 0.25–4.0; unknown
+  voice ids are allowed (they resolve at synthesis time). No auth, like the rest
+  of the local server.
+
+The browser side (`frontend/js/remote-config.js`, shared by the web app and the
+extension) maps between the two voice id formats: the file stores the server
+routing id (`af_heart`, `kitten:<id>`), the UI stores `<engineId>:<voiceId>`
+(`kokoro-server:af_heart`). Web Speech and in-browser Kokoro voices have no
+server counterpart and are never pushed; a selection of one is left alone by the
+sync. Speed is engine-agnostic and always syncs.
+
+Direction of flow:
+
+- **Browser → tray/CLI.** User changes call `POST /config` (debounced for the
+  speed slider). The tray re-reads the file every 200 ms and re-renders its
+  Voice/Speed radios.
+- **Tray/CLI → browser.** The reader panel (and the inline session) poll
+  `GET /config` every 2 s and apply changes (slider, voice picker, next
+  sentences). The pill's offscreen player polls the same endpoint while any
+  session exists and applies speed to the running player immediately and voice
+  from the next sentence. Web Speech / in-browser Kokoro selections stay local.
+
+The web app gets the same behavior for free (same code, same origin). If the
+server is down the sync is a silent no-op: both sides keep their local state.
+
 ## Data and storage
 
 The program has no database. It keeps no user data on disk. The state lives in

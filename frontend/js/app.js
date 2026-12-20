@@ -2,14 +2,17 @@
 import { Reader } from "./reader.js";
 import { Player } from "./player.js";
 import { Highlighter } from "./sync.js";
-import { wireControls } from "./controls.js";
+import { wireControls, clampSpeed } from "./controls.js";
 import { buildEngines, voiceOptions, parseVoiceValue } from "./tts/engines.js";
+import { startRemoteSync, pushRemoteConfig, persistPillSpeed, persistPillVoice, configVoiceToValue, valueToConfigVoice } from "./remote-config.js";
 
 const $ = (id) => document.getElementById(id);
 let active = null;
+let remoteSync = null;
 
 export async function startReader({ segments, outline }) {
   if (active) { try { active.player.stop(); } catch (_) {} }
+  if (remoteSync) { remoteSync.stop(); remoteSync = null; }
 
   $("start").hidden = true;
   $("reader").hidden = false;
@@ -41,18 +44,48 @@ export async function startReader({ segments, outline }) {
     onEnded: () => { $("section-label").textContent = "done"; },
   });
 
+  const els = {
+    playBtn: $("play-btn"), nextBtn: $("next-btn"), prevBtn: $("prev-btn"),
+    stopBtn: $("stop-btn"), speedInput: $("speed-input"), speedLabel: $("speed-label"),
+    voiceSelect: select,
+  };
+
+  // Tray/CLI → browser sync. The tray writes ~/.config/souffleur/config.toml;
+  // the server re-exposes it at /config. Applied only when it differs from
+  // what the user already has locally, and never while the user is holding
+  // a control (no yanking the slider mid-drag).
+  const applyRemoteConfig = (cfg) => {
+    if (cfg.speed !== null && document.activeElement !== els.speedInput) {
+      const v = clampSpeed(cfg.speed);
+      controls.applySpeed(v);
+      persistPillSpeed(v);
+    }
+    if (cfg.voiceId) {
+      let value = configVoiceToValue(cfg.voiceId);
+      // A browser-only selection (Web Speech / in-browser Kokoro) can't be
+      // represented in the shared config — leave it alone rather than yank it.
+      if (select.value && valueToConfigVoice(select.value) === null) value = null;
+      if (value && document.activeElement !== select
+          && [...select.options].some((o) => o.value === value)) {
+        select.value = value;
+        current = parseVoiceValue(value) || current;
+        try { localStorage.setItem("souffleur.voice", value); } catch (_) {}
+        persistPillVoice(value);
+      }
+    }
+  };
+
   const controls = wireControls({
     player,
-    els: {
-      playBtn: $("play-btn"), nextBtn: $("next-btn"), prevBtn: $("prev-btn"),
-      stopBtn: $("stop-btn"), speedInput: $("speed-input"), speedLabel: $("speed-label"),
-      voiceSelect: select,
-    },
+    els,
     onVoiceChange: (value) => {
       current = parseVoiceValue(value) || current;
       try { localStorage.setItem("souffleur.voice", value); } catch (_) {}
+      persistPillVoice(value);
+      pushRemoteConfig({ voiceValue: value });
     },
   });
+  remoteSync = startRemoteSync(applyRemoteConfig, 2000);
 
   reader.onWordClick((segmentId) => {
     player.playFrom(segments.findIndex((s) => s.id === segmentId));
