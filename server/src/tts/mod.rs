@@ -9,7 +9,9 @@ pub mod kokoro;
 pub mod wav;
 
 use std::fmt;
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock, RwLock};
+
+use souffleur_server::config::Device;
 
 /// ONNX Runtime allows only one environment per process: ort 2.0.0-rc.15
 /// rejects the second `ort::init().build()` with "only one environment is
@@ -25,23 +27,120 @@ pub fn ort_env() -> Result<&'static ort::environment::Environment, TtsError> {
     ORT_ENV.get_or_init(init_ort_env).as_ref().map_err(Clone::clone)
 }
 
-/// Execution providers selected by `SOUFFLEUR_DEVICE`. Empty means CPU default.
-pub fn execution_providers() -> Vec<ort::ep::ExecutionProviderDispatch> {
-    let device = match std::env::var("SOUFFLEUR_DEVICE") {
-        Ok(v) => v.trim().to_ascii_lowercase(),
-        Err(_) => return Vec::new(),
-    };
-    match device.as_str() {
-        #[cfg(feature = "cuda")]
-        "cuda" => vec![
-            ort::ep::CUDA::default().build(),
-            ort::ep::CPU::default().build(),
-        ],
-        "cpu" => Vec::new(),
-        other => {
-            eprintln!("souffleur: warning: unknown SOUFFLEUR_DEVICE {other:?}; using CPU");
-            Vec::new()
+/// The device the engines should use, from (in priority order): the
+/// `SOUFFLEUR_DEVICE` environment variable (`cpu` | `cuda`), then the
+/// `device` key in `~/.config/souffleur/config.toml` (which the tray widget
+/// edits), defaulting to `cpu`. An unknown env value logs a warning and
+/// falls back to the config file.
+pub fn selected_device() -> Device {
+    if let Ok(raw) = std::env::var("SOUFFLEUR_DEVICE") {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "cpu" => return Device::Cpu,
+            "cuda" => return Device::Cuda,
+            other => eprintln!(
+                "souffleur: warning: unknown SOUFFLEUR_DEVICE {other:?}; using the config file value"
+            ),
         }
+    }
+    souffleur_server::config::load().device
+}
+
+/// Execution providers for the given device. Empty means CPU default.
+/// `cuda` only yields the CUDA provider when built with `--features cuda`;
+/// otherwise it logs a warning and falls back to CPU.
+pub fn execution_providers(device: Device) -> Vec<ort::ep::ExecutionProviderDispatch> {
+    match device {
+        Device::Cpu => Vec::new(),
+        Device::Cuda => {
+            #[cfg(feature = "cuda")]
+            {
+                // ort's static build dlopens the CUDA execution provider from
+                // *next to the executable* (absolute path derived from
+                // current_exe), regardless of cwd/LD_LIBRARY_PATH, and reports
+                // the provider as "available" either way — a missing .so shows
+                // up only as a silent CPU fallback. Probe the files so we can
+                // at least say why GPU is off.
+                let providers_ok = std::env::current_exe().ok().and_then(|p| p.parent().map(|d| {
+                    d.join("libonnxruntime_providers_shared.so").exists()
+                        && d.join("libonnxruntime_providers_cuda.so").exists()
+                }));
+                if providers_ok == Some(false) {
+                    eprintln!(
+                        "souffleur: warning: CUDA provider libraries (libonnxruntime_providers_cuda.so, \
+                         libonnxruntime_providers_shared.so) not found next to the souffleur-server \
+                         executable; using CPU. Reinstall so these are copied next to the binary."
+                    );
+                    Vec::new()
+                } else {
+                    vec![ort::ep::CUDA::default().build(), ort::ep::CPU::default().build()]
+                }
+            }
+            #[cfg(not(feature = "cuda"))]
+            {
+                eprintln!(
+                    "souffleur: warning: device \"cuda\" requested but this build has no CUDA \
+                     support (rebuild with --features cuda); using CPU"
+                );
+                Vec::new()
+            }
+        }
+    }
+}
+
+/// Process-wide engine cache, keyed by device. Engines are built lazily and
+/// rebuilt only when the selected device CHANGES; an in-flight synthesis
+/// holds its own `Arc`, so the old session is released once it finishes.
+pub(crate) struct EngineSlot<T> {
+    inner: RwLock<Option<(Device, Arc<T>)>>,
+}
+
+impl<T> EngineSlot<T> {
+    pub(crate) const fn new() -> Self {
+        Self { inner: RwLock::new(None) }
+    }
+
+    /// The engine for `device`, building (or rebuilding) it when the cached
+    /// engine was built for a different device. A failed build leaves the
+    /// previously cached engine untouched and returns the error.
+    pub(crate) fn get(
+        &self,
+        device: Device,
+        build: impl FnOnce(Device) -> Result<T, TtsError>,
+    ) -> Result<Arc<T>, TtsError> {
+        {
+            let guard = self.inner.read().unwrap_or_else(|e| e.into_inner());
+            if let Some((d, eng)) = guard.as_ref() {
+                if *d == device {
+                    return Ok(Arc::clone(eng));
+                }
+            }
+        }
+        let mut guard = self.inner.write().unwrap_or_else(|e| e.into_inner());
+        if let Some((d, eng)) = guard.as_ref() {
+            if *d == device {
+                return Ok(Arc::clone(eng));
+            }
+        }
+        let eng = Arc::new(build(device)?);
+        *guard = Some((device, Arc::clone(&eng)));
+        Ok(eng)
+    }
+
+    /// The cached engine whatever its device; builds one for
+    /// `fallback_device` only when nothing is cached. Never forces a device
+    /// switch (voice listing must not swap engines as a side effect).
+    pub(crate) fn get_cached(
+        &self,
+        fallback_device: Device,
+        build: impl FnOnce(Device) -> Result<T, TtsError>,
+    ) -> Result<Arc<T>, TtsError> {
+        {
+            let guard = self.inner.read().unwrap_or_else(|e| e.into_inner());
+            if let Some((_, eng)) = guard.as_ref() {
+                return Ok(Arc::clone(eng));
+            }
+        }
+        self.get(fallback_device, build)
     }
 }
 

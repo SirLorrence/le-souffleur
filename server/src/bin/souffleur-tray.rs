@@ -2,6 +2,7 @@
 use ksni::menu::{RadioGroup, RadioItem, StandardItem, SubMenu};
 use ksni::{Icon, MenuItem, Tray, TrayMethods};
 use souffleur_server::{config, state};
+use souffleur_server::config::Device;
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum PlayState { Idle, Buffering, Speaking }
@@ -36,6 +37,9 @@ fn dot_icon(enabled: bool) -> Icon {
 }
 
 const SPEEDS: [f32; 6] = [0.75, 1.0, 1.25, 1.5, 1.75, 2.0];
+/// Whether this build can drive the GPU. The same cargo features build every
+/// binary in this package, so this also reflects how the server was built.
+const GPU_AVAILABLE: bool = cfg!(feature = "cuda");
 const PROVIDERS_URL: &str = "http://127.0.0.1:8000/tts/providers";
 const PREVIEW_TEXT: &str = "Hello, I'm le souffleur. This is how I sound at this speed.";
 
@@ -172,6 +176,38 @@ impl Tray for SouffleurTray {
                 ..Default::default()
             }
             .into(),
+            // Device choice. Persisted in the config; the server rebuilds its
+            // ONNX sessions on the next synthesis when the device changes.
+            // GPU is locked unless this build has the `cuda` cargo feature.
+            SubMenu {
+                label: "Device".into(),
+                submenu: vec![RadioGroup {
+                    selected: if GPU_AVAILABLE && self.cfg.device == Device::Cuda { 1 } else { 0 },
+                    select: Box::new(|this: &mut Self, current| {
+                        if current == 1 && !GPU_AVAILABLE {
+                            return; // locked out: build has no CUDA support
+                        }
+                        this.cfg.device = if current == 1 { Device::Cuda } else { Device::Cpu };
+                        let _ = config::save(&this.cfg);
+                    }),
+                    options: vec![
+                        RadioItem { label: "CPU".into(), ..Default::default() },
+                        RadioItem {
+                            label: if GPU_AVAILABLE {
+                                "GPU (CUDA)".into()
+                            } else {
+                                "GPU (CUDA) — not in this build".into()
+                            },
+                            enabled: GPU_AVAILABLE,
+                            ..Default::default()
+                        },
+                    ],
+                    ..Default::default()
+                }
+                .into()],
+                ..Default::default()
+            }
+            .into(),
             MenuItem::Separator,
             StandardItem {
                 label: "Preview voice".into(),
@@ -216,17 +252,23 @@ async fn main() {
     let h = handle.clone();
     tokio::spawn(async move {
         let mut last = current_state();
-        let mut last_enabled = config::load().enabled;
+        let initial = config::load();
+        let mut last_enabled = initial.enabled;
+        let mut last_device = initial.device;
         loop {
             tokio::time::sleep(std::time::Duration::from_millis(200)).await;
             let cur = current_state();
-            let en = config::load().enabled;
-            if cur != last || en != last_enabled {
+            let fresh = config::load();
+            let en = fresh.enabled;
+            let device = fresh.device;
+            if cur != last || en != last_enabled || device != last_device {
                 last = cur;
                 last_enabled = en;
+                last_device = device;
                 h.update(|t: &mut SouffleurTray| {
                     t.state = cur;
                     t.cfg.enabled = en;
+                    t.cfg.device = device;
                 })
                 .await;
             }

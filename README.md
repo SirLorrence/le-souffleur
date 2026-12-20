@@ -192,20 +192,39 @@ The default build is CPU-only and works everywhere. CPU speed is faster than
 real time.
 
 To enable the CUDA execution provider, install a CUDA toolkit and cuDNN 9
-(Arch and CachyOS: `pacman -S cudnn`), then build with the feature and select
-the device at run time:
+(Arch and CachyOS: `pacman -S cudnn`), then build with the feature:
 
 ```bash
 cargo build --release --features cuda
-SOUFFLEUR_DEVICE=cuda ./dev.sh
 ```
+
+You can switch the device at run time, no restart needed: the tray
+icon's menu has a **Device** entry (CPU / GPU (CUDA)). The choice is written
+to `device` in `~/.config/souffleur/config.toml` and the server rebuilds its
+ONNX sessions on the next synthesis. The GPU entry is locked out (disabled)
+in builds without the `cuda` feature. The config key can also be set by hand:
+
+```toml
+device = "cuda"   # or "cpu" (the default)
+```
+
+`SOUFFLEUR_DEVICE=cuda ./dev.sh` still works too: the environment variable
+overrides the config file when set.
+
+The CUDA provider ships as two shared libraries
+(`libonnxruntime_providers_shared.so`, `libonnxruntime_providers_cuda.so`)
+that the server loads from the directory holding the executable.
+`souffleur install` copies them next to the binary when you build with
+`--features cuda`; without them the server logs a warning and runs on the
+CPU. When running from the cargo `target/` directory (as `dev.sh` does) the
+libraries are found automatically.
 
 Two failure modes are known. If cuDNN 9 is missing, every synthesis fails with
 a `libcudnn.so` error; the fix is installing cuDNN, not a code change. If free
 VRAM is too small, the CUDA provider fails to allocate; the request fails with
 an engine error rather than silently falling back. In both cases the server
-keeps running. Unset `SOUFFLEUR_DEVICE` (or set it to `cpu`) to go back to the
-CPU.
+keeps running. Switch back to the CPU in the tray Device menu (or set
+`device = "cpu"` in the config file, or unset `SOUFFLEUR_DEVICE`).
 
 Verified end to end on an RTX 5080 with CUDA 13 and cuDNN 9: both engines
 synthesize through the CUDA provider. The GPU path is the same speed as the
@@ -217,8 +236,11 @@ speed improvement.
 
 - `SOUFFLEUR_PORT`: the port that the server listens on. Optional. The default
   is `8000`.
-- `SOUFFLEUR_DEVICE`: `cpu` (the default) or `cuda`. The CUDA option works
-  only with the CUDA build. Any other value logs a warning and uses the CPU.
+- `SOUFFLEUR_DEVICE`: `cpu` (the default) or `cuda`. Overrides the `device`
+  key in the config file when set (unset to let the config file decide). The
+  CUDA option works only with the CUDA build; without it, `cuda` logs a
+  warning and falls back to CPU. Any other value logs a warning and falls
+  back to the config file.
 - `SOUFFLEUR_FRONTEND`: the directory with the frontend files. Optional. The
   default is `../frontend`. Mainly useful in development.
 

@@ -143,7 +143,13 @@ Kitten engine needed no change in the helper program.
 | `SOUFFLEUR_PORT` | `8000` | The port of the Rust server. |
 | `SOUFFLEUR_SERVER_BIN` | `souffleur-server` next to `souffleur-native-host`, else PATH | The binary the native messaging host spawns. |
 | `SOUFFLEUR_FRONTEND` | `../frontend` | The directory of the frontend files. |
-| `SOUFFLEUR_DEVICE` | `cpu` | `cpu` or `cuda`. The CUDA execution provider only exists when the server is built with `--features cuda`. Without that build feature every value behaves like `cpu`. An unknown value logs a warning. |
+| `SOUFFLEUR_DEVICE` | unset | Overrides the `device` key in `~/.config/souffleur/config.toml` (`cpu` or `cuda`, default `cpu`). The CUDA execution provider only exists when the server is built with `--features cuda`; without it, `cuda` logs a warning and runs on the CPU. An unknown value logs a warning and falls back to the config file. |
+
+The `device` config key is what the tray widget's Device menu edits. It takes
+effect on the next synthesis: the server caches one engine per device and
+rebuilds it when the selected device changes (an in-flight synthesis keeps
+its sessions and finishes on the old device). Builds without the `cuda`
+feature disable the GPU option in the tray menu.
 
 The server uses port 8000 only.
 
