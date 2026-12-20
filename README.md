@@ -129,8 +129,9 @@ Open this address in your browser: http://localhost:8000
    the sentence and the word it reads now.
 4. To read text from any other application, use the `souffleur-speak` hotkey
    program. See [docs/DAEMON.md](docs/DAEMON.md).
-5. The tray icon (`souffleur-tray`) shows whether le souffleur is enabled
-   (green dot) or disabled (red dot). Click it to toggle, or open the menu for
+5. The tray icon (`souffleur-tray`) shows le souffleur's state: an amber icon
+   (idle outline block; buffering one breath ring; speaking two rings), or a
+   red dot while disabled. Click it to toggle, or open the menu for
    the voice, the speed, or a one-off read of the current selection. The same
    settings live in `~/.config/souffleur/config.toml`; `souffleur config`
    edits them from a terminal.

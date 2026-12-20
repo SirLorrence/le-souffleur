@@ -15,9 +15,10 @@ fn current_state() -> PlayState {
     }
 }
 
-/// 24x24 ARGB (network order) filled circle — green when enabled, red when disabled.
-fn dot_icon(enabled: bool) -> Icon {
-    let (r, g, b) = if enabled { (52u8, 199u8, 89u8) } else { (255u8, 69u8, 58u8) };
+/// 24x24 ARGB (network order) filled circle — red while souffleur is disabled.
+/// (The enabled state is carried by the amber state icons below.)
+fn dot_icon() -> Icon {
+    let (r, g, b) = (255u8, 69u8, 58u8);
     const S: i32 = 24;
     let c = (S as f32 - 1.0) / 2.0;
     let rad = 10.0f32;
@@ -34,6 +35,28 @@ fn dot_icon(enabled: bool) -> Icon {
         }
     }
     Icon { width: S, height: S, data }
+}
+
+/// ARGB32 (network order) state icons from assets/tray (Souffleur Amber pack).
+fn state_icon(state: PlayState) -> Vec<Icon> {
+    fn ic(bytes: &'static [u8], size: i32) -> Icon {
+        Icon { width: size, height: size, data: bytes.to_vec() }
+    }
+    let (s22, s32): (&'static [u8], &'static [u8]) = match state {
+        PlayState::Idle => (
+            include_bytes!("../../assets/tray/le-souffleur-idle-22.argb"),
+            include_bytes!("../../assets/tray/le-souffleur-idle-32.argb"),
+        ),
+        PlayState::Buffering => (
+            include_bytes!("../../assets/tray/le-souffleur-buffering-22.argb"),
+            include_bytes!("../../assets/tray/le-souffleur-buffering-32.argb"),
+        ),
+        PlayState::Speaking => (
+            include_bytes!("../../assets/tray/le-souffleur-speaking-22.argb"),
+            include_bytes!("../../assets/tray/le-souffleur-speaking-32.argb"),
+        ),
+    };
+    vec![ic(s22, 22), ic(s32, 32)]
 }
 
 const SPEEDS: [f32; 6] = [0.75, 1.0, 1.25, 1.5, 1.75, 2.0];
@@ -96,18 +119,14 @@ impl Tray for SouffleurTray {
 
     fn id(&self) -> String { "souffleur-tray".into() }
     fn icon_name(&self) -> String {
-        // While buffering, defer to the themed refresh icon; otherwise the dot pixmap speaks.
-        if self.cfg.enabled && self.state == PlayState::Buffering {
-            "view-refresh".into()
-        } else {
-            "".into()
-        }
+        // The ksni pixmap speaks; no themed icon needed.
+        String::new()
     }
     fn icon_pixmap(&self) -> Vec<Icon> {
-        if self.cfg.enabled && self.state == PlayState::Buffering {
-            return Vec::new(); // fall back to icon_name
+        if !self.cfg.enabled {
+            return vec![dot_icon()]; // disabled: status dot, not a state icon
         }
-        vec![dot_icon(self.cfg.enabled)]
+        state_icon(self.state)
     }
     fn title(&self) -> String {
         let base = match self.state {
