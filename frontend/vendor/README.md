@@ -31,3 +31,39 @@ these; it imports kokoro-js from a CDN via the import map in `frontend/index.htm
 
 Model weights (~330 MB, onnx-community/Kokoro-82M-v1.0-ONNX) are NOT vendored;
 they download from Hugging Face on first use and are cached by the browser.
+
+## ort-web/ (onnxruntime-web@1.22.0)
+
+- Package: onnxruntime-web@1.22.0 — https://www.npmjs.com/package/onnxruntime-web
+- Source: https://registry.npmjs.org/onnxruntime-web/-/onnxruntime-web-1.22.0.tgz (dist/ort.webgpu.min.mjs, dist/ort-wasm-simd-threaded.jsep.{mjs,wasm})
+- License: MIT (see `ort-web/package.json`)
+- Used ONLY by the in-browser Kitten-TTS engine (`js/tts/kitten-browser.js`);
+  the Kokoro path uses the transformers-bundled ort under `ort/` above.
+- Exports both WebGPU and WASM EPs; the engine picks `webgpu` when available
+  and falls back to `wasm`. `ort.env.wasm.wasmPaths` points at this directory.
+
+## espeak-ng/ (espeak-ng-emscripten@0.3.5)
+
+- Package: @echogarden/espeak-ng-emscripten@0.3.5 — https://www.npmjs.com/package/@echogarden/espeak-ng-emscripten
+- Source: https://registry.npmjs.org/@echogarden/espeak-ng-emscripten/-/espeak-ng-emscripten-0.3.5.tgz
+- License: GPL-3.0+ (see `espeak-ng/COPYING`). espeak-ng is invoked at
+  arm's length as the G2P for the Kitten voices; keep the COPYING file intact.
+- wasm2js build: no separate .wasm file; runs as plain JS (fine under MV3 CSP).
+- 24 MB of phoneme/dictionary data (`espeak-ng.data`). Loaded lazily on first
+  synthesis, only when a Kitten voice is used.
+
+## fflate.mjs
+
+- Package: fflate@0.8.4 — https://www.npmjs.com/package/fflate
+- Source: https://registry.npmjs.org/fflate/-/fflate-0.8.4.tgz (esm build)
+- License: MIT (see `fflate.LICENSE`)
+- Used to unzip `voices_<lang>.npz` (voice style tables) at runtime.
+
+## Models (Kitten-TTS 2 mini)
+
+Model weights are NOT vendored. On first use the browser downloads them from
+https://huggingface.co/KittenML/kitten-tts-2-mini (same repo the server-side
+installer uses): `kitten_tts_2_mini.onnx` (~82 MB), `config.json`,
+`vocab.json`, `g2p/cmu_misaki_us.json` (~3 MB, English only) and
+`voices_<lang>.npz` per language used (~1–7 MB). Downloads are cached in the
+browser Cache API (`souffleur-kitten-v1`).
