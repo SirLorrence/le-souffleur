@@ -5,8 +5,10 @@ the clipboard is untouched), sends it to the local server, and plays the audio
 through PipeWire. If you press the hotkey while it is speaking, playback stops.
 
 `souffleur-tray` puts le souffleur in the system tray (COSMIC status area, or
-the KDE system tray): an enable/disable toggle (green/red dot), a voice menu,
-a speed menu, and a one-off "Read selection".
+the KDE system tray): an enable/disable toggle, a voice menu, a speed menu, and
+a one-off "Read selection". With souffleur enabled it shows the amber
+Souffleur Amber state icon (idle outline block, buffering = one breath ring,
+speaking = two rings); when disabled it shows a red dot instead.
 
 Both read `~/.config/souffleur/config.toml`; `souffleur config` edits it from
 a terminal. The installer (`./install.sh`) sets all of this up; the manual
@@ -240,6 +242,6 @@ README.md.
 - **No sound, and no error.** Check `pw-play` on its own:
   `ffmpeg -f lavfi -i sine=frequency=440:duration=1 -f wav - | pw-play -`
 - **The tray icon is missing.** On COSMIC the status-area applet must be in the
-  panel (it is by default). On KDE the icon lives in the system tray. Idle and
-  disabled states draw their own dot, so no theme icons are needed; only the
-  brief "buffering" state uses the themed `view-refresh` icon.
+  panel (it is by default). On KDE the icon lives in the system tray. The tray
+  paints its own ARGB pixmaps (amber idle/buffering/speaking states; a red dot
+  when disabled), so no themed icons are needed.
