@@ -142,6 +142,32 @@ provider when the key is set, and it lists the Kitten voices from the local
 model cache. An absent model cache means the Kitten engine is hidden. The
 program does not fail.
 
+## The language filter
+
+The installer (`souffleur install`, step 4) lets you keep only a subset of the
+Kitten languages. It writes a small text file at `~/.cache/le-souffleur/languages`
+(cache root, one code per line, `#` comments and blank lines ignored, codes
+matched exactly, case sensitive). Both engines read this one path through
+`tts::language_filter`, which returns `None` when the file is absent (no
+filter) and `Some([])` when the file is present but empty (hide everything).
+
+`tts::filter_allows(lang)` returns `false` when the code is not in the list,
+`true` otherwise. In `tts::kitten::voices()` and `tts::kitten::synthesize()` a
+language is served only when it is in Kitten's `config.json`, its
+`voices_<lang>.npz` is on disk, and `filter_allows` allows it. In
+`tts::kokoro::synthesize()` the call returns `UnknownVoice` when
+`filter_allows("en")` is `false`. The Rust server's `voices()` returns an
+empty list and marks `kokoro-server` unavailable when English is filtered, so
+English also gates the English-only Kokoro engine.
+
+The installer builds only from an internal whitelist of 16 codes. The Kitten
+base files are fetched whenever at least one language is selected; the Kokoro
+model is fetched only when English is selected; `voices_<lang>.npz` is fetched
+for each selected code. A full selection removes the filter file; a subset
+writes it; an empty selection aborts the download and writes no filter. The
+installer never writes anything except the model files it was asked to
+download and the filter file.
+
 ## The helper program
 
 `souffleur-speak` reads the primary selection with `wl-paste`. It reads

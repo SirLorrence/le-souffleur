@@ -162,17 +162,101 @@ async fn cmd_install() {
     // ---- 4. models (optional)
     if picked.contains(&0) {
         if ask_yes("Download the speech models now? (Kokoro ~340 MB + Kitten ~90 MB → ~/.cache/le-souffleur)") {
-            let script = r#"set -e
-mkdir -p "$HOME/.cache/le-souffleur/kitten-tts-2-mini/g2p"
-cd "$HOME/.cache/le-souffleur"
-[ -f kokoro-v1.0.onnx ] || curl -LO https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.0/kokoro-v1.0.onnx
-[ -f voices-v1.0.bin ] || curl -LO https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.0/voices-v1.0.bin
-cd kitten-tts-2-mini
-base=https://huggingface.co/KittenML/kitten-tts-2-mini/resolve/main
-for f in config.json vocab.json kitten_tts_2_mini.onnx g2p/cmu_misaki_us.json; do [ -f "$f" ] || curl -L -o "$f" "$base/$f"; done
-for lang in en de es it pt ru hi da fi ja ko nl sv sw tr fr; do [ -f "voices_$lang.npz" ] || curl -L -o "voices_$lang.npz" "$base/voices_$lang.npz"; done
-"#;
-            sh("bash", &["-c", script], None);
+            // Which languages does the user want? The selection governs both
+            // engines (see server/src/tts/mod.rs): unselected languages are
+            // hidden from every voice list and their engines refuse to
+            // synthesize them. English also gates the Kokoro model (it is
+            // English-only), so deselecting English skips/hides Kokoro too.
+            // The codes come only from this whitelist, never from raw input.
+            const LANGUAGES: [(&str, &str); 16] = [
+                ("en", "English (Kitten + Kokoro)"),
+                ("de", "German"),
+                ("es", "Spanish"),
+                ("it", "Italian"),
+                ("pt", "Portuguese"),
+                ("ru", "Russian"),
+                ("hi", "Hindi"),
+                ("da", "Danish"),
+                ("fi", "Finnish"),
+                ("ja", "Japanese"),
+                ("ko", "Korean"),
+                ("nl", "Dutch"),
+                ("sv", "Swedish"),
+                ("sw", "Swahili"),
+                ("tr", "Turkish"),
+                ("fr", "French"),
+            ];
+            let labels: Vec<String> = LANGUAGES.iter().map(|(code, name)| format!("{code} — {name}")).collect();
+            // Default: all selected.
+            let all_selected: Vec<bool> = vec![true; LANGUAGES.len()];
+            let picked_langs = dialoguer::MultiSelect::with_theme(&theme)
+                .with_prompt("Which languages? (space toggles, enter confirms — unselected languages are hidden everywhere; English also gates the Kokoro model)")
+                .items(&labels)
+                .defaults(&all_selected)
+                .interact()
+                .unwrap_or_else(|_| (0..LANGUAGES.len()).collect());
+            let picked_langs: Vec<usize> = picked_langs.into_iter().filter(|&i| i < LANGUAGES.len()).collect();
+
+            if picked_langs.is_empty() {
+                println!(
+                    "  ! at least one language is required to download models; downloading nothing and writing no filter."
+                );
+            } else {
+                let codes: Vec<&str> = picked_langs.iter().map(|&i| LANGUAGES[i].0).collect();
+                let include_kokoro = codes.contains(&"en");
+
+                // Build the bash download script from the whitelist table only.
+                // Kokoro (English-only) is the only engine gated by the `en`
+                // selection: it is skipped when en is deselected. The Kitten
+                // base files are needed for every language, so they always go
+                // in; only the per-language voices_<lang>.npz are filtered.
+                let mut script = String::from("set -e\n");
+                script.push_str("mkdir -p \"$HOME/.cache/le-souffleur/kitten-tts-2-mini/g2p\"\n");
+                script.push_str("cd \"$HOME/.cache/le-souffleur\"\n");
+                script.push_str("base=https://huggingface.co/KittenML/kitten-tts-2-mini/resolve/main\n");
+                if include_kokoro {
+                    script.push_str("[ -f kokoro-v1.0.onnx ] || curl -LO https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.0/kokoro-v1.0.onnx\n");
+                    script.push_str("[ -f voices-v1.0.bin ] || curl -LO https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.0/voices-v1.0.bin\n");
+                } else {
+                    script.push_str("# English deselected: skipping Kokoro (English-only), ~340 MB\n");
+                }
+                script.push_str("cd kitten-tts-2-mini\n");
+                script.push_str("for f in config.json vocab.json kitten_tts_2_mini.onnx g2p/cmu_misaki_us.json; do [ -f \"$f\" ] || curl -L -o \"$f\" \"$base/$f\"; done\n");
+                for &code in &codes {
+                    script.push_str(&format!(
+                        "[ -f voices_{code}.npz ] || curl -L -o voices_{code}.npz \"$base/voices_{code}.npz\"\n"
+                    ));
+                }
+                sh("bash", &["-c", &script], None);
+
+                // Write (or clear) the shared filter file.
+                let cache = home().join(".cache/le-souffleur");
+                let filter_path = cache.join("languages");
+                if codes.len() == LANGUAGES.len() {
+                    // Full selection: no filter, show everything.
+                    let _ = std::fs::remove_file(&filter_path);
+                } else {
+                    std::fs::create_dir_all(&cache).ok();
+                    let mut contents = String::from(
+                        "# le souffleur: languages to show; one code per line; delete this file to show everything\n",
+                    );
+                    for code in &codes {
+                        contents.push_str(code);
+                        contents.push('\n');
+                    }
+                    let _ = std::fs::write(&filter_path, contents);
+                }
+
+                // Summary.
+                if include_kokoro {
+                    println!("  Languages limited to: {} (Kokoro included)", codes.join(" "));
+                } else {
+                    println!("  Languages limited to: {} (Kokoro skipped — requires English)", codes.join(" "));
+                }
+                println!(
+                    "  Already-downloaded voice files for other languages are kept; re-run the installer with all 16 languages selected to remove the filter."
+                );
+            }
         }
     }
 

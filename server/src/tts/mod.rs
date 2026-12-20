@@ -116,6 +116,80 @@ pub fn synthesize(text: &str, voice_id: &str, speed: f32) -> Result<(Vec<f32>, u
     Ok((samples, sample_rate))
 }
 
+/// The language availability filter, shared by the Kokoro and Kitten engines.
+///
+/// The installer offers to download only selected languages. When the user
+/// selects a subset, the installer writes a small text file listing the
+/// chosen codes; everything else is hidden from every voice list and the
+/// engines refuse to synthesize it.
+///
+/// The file lives at `$HOME/.cache/le-souffleur/languages` (the cache ROOT,
+/// which governs both engines). Its format: UTF-8, one language code per
+/// line, `#`-prefixed lines are comments, blank lines are ignored, codes are
+/// compared exactly (case-sensitive) after trimming.
+///
+/// Semantics:
+/// * File absent → no filtering (everything available; the default).
+/// * File present but empty/all-comments → nothing is available. An empty
+///   selection deliberately hides every local voice.
+///
+/// An I/O/read failure fails open (returns `None`), matching the no-filter default.
+
+/// Path of the filter file, in the cache root (`$HOME/.cache/le-souffleur/`).
+fn language_filter_path() -> std::path::PathBuf {
+    let home = match std::env::var("HOME") {
+        Ok(h) => h,
+        Err(_) => return std::path::PathBuf::from("/tmp/le-souffleur-languages"),
+    };
+    std::path::PathBuf::from(home).join(".cache/le-souffleur").join("languages")
+}
+
+/// Parse the raw contents of the filter file into a list of language codes.
+///
+/// Pure: trims each line, drops blank lines and lines whose trimmed content
+/// starts with `#`. Codes are returned verbatim (case-sensitive), in file
+/// order.
+pub(crate) fn parse_language_filter(contents: &str) -> Vec<String> {
+    contents
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty() && !l.starts_with('#'))
+        .map(str::to_string)
+        .collect()
+}
+
+/// The selected languages, or `None` if the filter file is absent.
+///
+/// Reads `$HOME/.cache/le-souffleur/languages`. On a read I/O error it prints
+/// a warning and returns `None` (fail open to no-filter). The parsed list is
+/// `Some` even when empty (empty/all-comments = nothing available).
+pub(crate) fn language_filter() -> Option<Vec<String>> {
+    let path = language_filter_path();
+    match std::fs::read_to_string(&path) {
+        Ok(contents) => Some(parse_language_filter(&contents)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+        Err(e) => {
+            eprintln!(
+                "souffleur: warning: cannot read language filter {} ({}); continuing without a filter",
+                path.display(), e
+            );
+            None
+        }
+    }
+}
+
+/// Whether the language filter (if any) allows the given language code.
+///
+/// Returns `true` when no filter file is present, and otherwise when the code
+/// is listed. An empty/all-comments filter lists nothing, so this is `false`
+/// for every language.
+pub(crate) fn filter_allows(lang: &str) -> bool {
+    match language_filter() {
+        None => true,
+        Some(list) => list.iter().any(|l| l == lang),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -162,5 +236,29 @@ mod tests {
         let mut s = vec![1e-6f32; 2_000];
         let g = normalize_loudness(&mut s);
         assert_eq!(g, 1.0);
+    }
+
+    #[test]
+    fn parse_drops_blanks_and_comments() {
+        // Trims lines, drops blanks and `#`-comment lines, keeps code order.
+        let contents = "\nen\n# a comment\n\n  de  \nes\n   \n#comment\n";
+        assert_eq!(
+            parse_language_filter(contents),
+            vec!["en".to_string(), "de".to_string(), "es".to_string()]
+        );
+    }
+
+    #[test]
+    fn parse_empty_is_empty_list() {
+        // An empty file or a file with only comments parses to an empty list;
+        // `filter_allows` then hides every language (deliberate).
+        assert!(parse_language_filter("").is_empty());
+        assert!(parse_language_filter("# only a comment\n\n").is_empty());
+    }
+
+    #[test]
+    fn parse_is_case_sensitive() {
+        // 'EN' and 'en' are distinct codes; neither is a comment line.
+        assert_eq!(parse_language_filter("EN\nen"), vec!["EN".to_string(), "en".to_string()]);
     }
 }

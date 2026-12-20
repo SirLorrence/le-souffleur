@@ -35,6 +35,12 @@ struct Voice {
 }
 
 fn voices() -> Vec<Voice> {
+    // Kokoro v1.0 is English-only. If English was deselected in the installer
+    // the language filter hides it, so serve no voices here and keep the
+    // `kokoro-server` provider entry marked unavailable below.
+    if !tts::filter_allows("en") {
+        return Vec::new();
+    }
     vec![
         Voice { id: "af_heart", name: "Heart (US, female)", lang: "en-us", engine: "kokoro" },
         Voice { id: "af_bella", name: "Bella (US, female)", lang: "en-us", engine: "kokoro" },
@@ -64,10 +70,11 @@ struct Provider {
 }
 
 async fn get_providers(State(st): State<AppState>) -> Json<Vec<Provider>> {
+    let kokoro_filter = tts::filter_allows("en");
     let mut out = vec![Provider {
         id: "kokoro-server",
         label: "Kokoro (local server)",
-        available: true,
+        available: kokoro_filter,
         local: true,
         voices: voices()
             .iter()
