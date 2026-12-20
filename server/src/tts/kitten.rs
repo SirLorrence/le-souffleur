@@ -306,10 +306,27 @@ fn split_clauses(text: &str) -> Vec<&str> {
     let mut segments = Vec::new();
     let mut start = 0usize;
     let mut chars = text.char_indices().peekable();
-    let is_boundary = |c: char| matches!(c, '.' | '!' | '?' | ',' | ';' | ':' | '\n' | '\r');
+    // A boundary char only closes a clause when what follows cannot be part of
+    // the same word/token — otherwise we would split inside `Node.js`,
+    // `1,000`, `3.14`, URLs, etc., and the G2P output would get phantom word
+    // groups (which wrecks word alignment).
+    let continues_token = |next: Option<char>| match next {
+        Some(n) => n.is_alphanumeric(),
+        None => false,
+    };
+    let is_boundary = |c: char, next: Option<char>| -> bool {
+        match c {
+            '\n' | '\r' => true,
+            '.' | '!' | '?' | ',' | ';' => !continues_token(next),
+            // ':' also separates URL/port segments (http://, host:8000) — keep those whole.
+            ':' => !continues_token(next) && next != Some('/'),
+            _ => false,
+        }
+    };
     let is_trailer = |c: char| matches!(c, '.' | '!' | '?' | ',' | ';' | ':' | '"' | ')' | '»' | '\'' | '\u{2019}' | '\u{201D}');
     while let Some((i, c)) = chars.next() {
-        if is_boundary(c) {
+        let next = chars.peek().map(|&(_, n)| n);
+        if is_boundary(c, next) {
             let mut end = i + c.len_utf8();
             while let Some(&(j, c2)) = chars.peek() {
                 if is_trailer(c2) {
@@ -365,33 +382,31 @@ pub fn synthesize(text: &str, voice_id: &str, speed: f32) -> Result<(Vec<f32>, u
         return Err(TtsError::UnknownVoice(voice_id.to_string()));
     }
 
-    let phonemes = phonemize(lang, text)?;
-    let folded = fold(&phonemes);
+    // Words are split with JS `\s` semantics because the client (which owns
+    // the highlight index space) splits the same text exactly that way in JS.
+    let words = split_words_js(text);
+    let has_alnum: Vec<bool> = words.iter().map(|w| w.chars().any(|c| c.is_alphanumeric())).collect();
+    let n_words = words.len();
 
-    // Map to vocab ids; "(" and ")" map to the id of ",". Drop anything else
-    // that is not a vocab key.
-    let comma_id = eng.vocab.get(",").copied();
-    let mut ids: Vec<i64> = Vec::new();
-    for c in folded.chars() {
-        if c == '(' || c == ')' {
-            if let Some(id) = comma_id {
-                ids.push(id);
-            }
-        } else if let Some(&id) = eng.vocab.get(&c.to_string()) {
-            ids.push(id);
-        }
-    }
+    // Path 1: phonemize the whole text (best prosody: liaison, cross-word
+    // sandhi). Word boundaries are recovered from space tokens in the phoneme
+    // stream, which fails when the G2P inserts or drops spaces/tokens in
+    // surprising places (e.g. "Node.js" phonemized as "nˈOd dˈɑt ...", or
+    // numerals EXPANDED into many words: "$5.99" -> "five dollars and ninety nine cents").
+    // Path 2 (fallback): phonemize each word separately and stitch the streams
+    // together with our own boundary markers. Boundary alignment is exact by
+    // construction, at the cost of losing cross-word phonology.
+    let space_id = eng.vocab.get(" ").copied();
+    let ids = encode_whole_text(eng, lang, text)?;
+    let (ids, token_word) = match space_id.and_then(|sid| word_map(&ids, sid, &has_alnum)) {
+        Some(map) => (ids, map),
+        // Whole-text alignment failed (G2P inserted/dropped tokens, e.g.
+        // numeral expansion): re-encode word by word, which aligns exactly.
+        None => encode_per_word(eng, lang, text)?,
+    };
     if ids.is_empty() {
         return Err(TtsError::NothingToSpeak);
     }
-
-    // Per-word timings: the model reports one duration per graph token, and
-    // space tokens in the id stream mark word boundaries. Only trust them
-    // when the boundary count matches the text's word count exactly; any
-    // mismatch means the mapping is unreliable and timings stay `None`.
-    let n_words = text.split_whitespace().count();
-    let space_id = eng.vocab.get(" ").copied();
-    let wmap = space_id.and_then(|sid| word_map(&ids, sid, n_words));
     let mut word_spans: Vec<Option<(usize, usize)>> = vec![None; n_words];
     let mut durations_ok = true;
 
@@ -409,15 +424,12 @@ pub fn synthesize(text: &str, voice_id: &str, speed: f32) -> Result<(Vec<f32>, u
         // coordinates; the chunk is framed as [0] + ids + [END, 0], so there
         // are ids.len() + 3 graph tokens and ids token k is graph token k+1.
         if spans.len() == chunk.len() + 3 {
-            if let Some(wmap) = &wmap {
-                for (k, _) in chunk.iter().enumerate() {
-                    if let Some(Some(wi)) = wmap.get(token_pos + k) {
-                        let wi = *wi;
-                        let (s, e) = spans[k + 1];
-                        let (gs, ge) = (chunk_base + s, chunk_base + e);
-                        let (ws, we) = word_spans[wi].unwrap_or((gs, ge));
-                        word_spans[wi] = Some((ws.min(gs), we.max(ge)));
-                    }
+            for (k, _) in chunk.iter().enumerate() {
+                if let Some(wi) = token_word[token_pos + k] {
+                    let (s, e) = spans[k + 1];
+                    let (gs, ge) = (chunk_base + s, chunk_base + e);
+                    let (ws, we) = word_spans[wi].unwrap_or((gs, ge));
+                    word_spans[wi] = Some((ws.min(gs), we.max(ge)));
                 }
             }
         } else {
@@ -428,16 +440,25 @@ pub fn synthesize(text: &str, voice_id: &str, speed: f32) -> Result<(Vec<f32>, u
         first = false;
     }
 
-    let timings = if wmap.is_some() && durations_ok {
+    let timings = if durations_ok {
         let sr = SAMPLE_RATE as f64;
+        // Words the G2P produced no tokens for (punctuation-only words like
+        // "—" when the G2P drops them) get the gap between their neighbours,
+        // so every word gets a real, ordered span.
+        let audio_end = samples.len();
+        for i in 0..word_spans.len() {
+            if word_spans[i].is_none() {
+                let left = word_spans[..i].iter().rev().flatten().next().map(|&(_, e)| e).unwrap_or(0);
+                let right = word_spans[i..].iter().flatten().next().map(|&(s, _)| s).unwrap_or(audio_end);
+                word_spans[i] = Some((left, right));
+            }
+        }
         Some(
             word_spans
                 .into_iter()
-                .map(|ws| match ws {
-                    Some((s, e)) => (s as f64 / sr, e as f64 / sr),
-                    // Defensive: a word with no tokens gets a zero-width slot
-                    // (never highlighted; the schedule stays contiguous).
-                    None => (0.0, 0.0),
+                .map(|ws| {
+                    let (s, e) = ws.expect("gaps filled");
+                    (s as f64 / sr, e as f64 / sr)
                 })
                 .collect(),
         )
@@ -448,44 +469,139 @@ pub fn synthesize(text: &str, voice_id: &str, speed: f32) -> Result<(Vec<f32>, u
     Ok((samples, SAMPLE_RATE, timings))
 }
 
+/// Push the vocab ids for (already folded) phonemes of one text unit.
+/// "(" and ")" map to the id of ","; characters not in the vocab are dropped.
+fn push_phoneme_ids(eng: &Engine, folded: &str, ids: &mut Vec<i64>) {
+    let comma_id = eng.vocab.get(",").copied();
+    for c in folded.chars() {
+        let id = if c == '(' || c == ')' {
+            comma_id
+        } else {
+            eng.vocab.get(&c.to_string()).copied()
+        };
+        if let Some(id) = id {
+            ids.push(id);
+        }
+    }
+}
+
+/// Path 1: phonemize the whole text at once (best prosody). Returns the id
+/// stream; word boundaries are recovered later by `word_map`.
+fn encode_whole_text(eng: &Engine, lang: &str, text: &str) -> Result<Vec<i64>, TtsError> {
+    let phonemes = phonemize(lang, text)?;
+    let folded = fold(&phonemes);
+    let mut ids = Vec::new();
+    push_phoneme_ids(eng, &folded, &mut ids);
+    Ok(ids)
+}
+
+/// Path 2 (fallback): phonemize each word separately and stitch the streams
+/// together with our own single-space boundary tokens. Boundaries are exact
+/// by construction; the returned map assigns every content token to its word
+/// index (`None` for the inserted boundary spaces).
+fn encode_per_word(eng: &Engine, lang: &str, text: &str) -> Result<(Vec<i64>, Vec<Option<usize>>), TtsError> {
+    let space_id = eng.vocab.get(" ").copied();
+    let words = split_words_js(text);
+    let mut ids = Vec::new();
+    let mut map: Vec<Option<usize>> = Vec::new();
+    for (wi, w) in words.iter().enumerate() {
+        let phonemes = phonemize(lang, w)?;
+        let folded = fold(&phonemes);
+        let before = ids.len();
+        push_phoneme_ids(eng, &folded, &mut ids);
+        map.resize(before, None);
+        map.extend(std::iter::repeat(Some(wi)).take(ids.len() - before));
+        if wi + 1 < words.len() {
+            if let Some(sp) = space_id {
+                ids.push(sp);
+                map.push(None);
+            }
+        }
+    }
+    Ok((ids, map))
+}
+
 /// Map each id token to the whitespace-separated word of the original text it
 /// belongs to.
 ///
 /// Kitten's phoneme stream separates words with space tokens (id 16 in the
 /// mini model's vocab). A maximal run of space tokens is a word boundary —
 /// but only when content precedes it (leading/trailing runs are not
-/// boundaries). Returns `None` when the boundary count does not match the
-/// word count of the original text (e.g. punctuation glues words together),
-/// in which case real timings cannot be trusted and the client falls back to
-/// its approximate schedule.
-fn word_map(ids: &[i64], space_id: i64, n_words: usize) -> Option<Vec<Option<usize>>> {
-    let mut out = vec![None; ids.len()];
-    let mut word = 0usize; // current word index
-    let mut in_space_run = false; // inside a run of space tokens?
-    let mut seen_content = false; // a non-space token has been seen
-    for (i, &id) in ids.iter().enumerate() {
+/// boundaries).
+///
+/// `has_alnum[i]` says whether word `i` contains any alphanumeric character.
+/// G2P often emits zero phonemes for punctuation-only words (e.g. a lone em
+/// dash dropped entirely), so strictly requiring one group per word would
+/// needlessly reject the whole alignment. Instead:
+///   * one group per word          -> direct map (covers G2P giving a token
+///                                    to the punctuation word itself);
+///   * one group per alnum word    -> punctuation-only words get no tokens;
+///   * anything else               -> `None`, and the client falls back.
+fn word_map(ids: &[i64], space_id: i64, has_alnum: &[bool]) -> Option<Vec<Option<usize>>> {
+    let n_words = has_alnum.len();
+    let n_content = has_alnum.iter().filter(|&&b| b).count();
+    // Pass 1: count groups (maximal runs of non-space tokens).
+    let mut n_groups = 0usize;
+    let mut in_space_run = false;
+    let mut seen_content = false;
+    for &id in ids {
         if id == space_id {
             in_space_run = true;
-            continue; // pause tokens belong to no word
+            continue;
         }
         if in_space_run {
-            // End of a space run: a word boundary, but only when content came
-            // before the run.
             if seen_content {
-                word += 1;
-                if word >= n_words {
-                    return None; // more boundaries than words: unreliable
-                }
+                n_groups += 1;
             }
             in_space_run = false;
         }
         seen_content = true;
-        out[i] = Some(word);
     }
-    if word + 1 != n_words {
-        return None; // fewer boundaries than words: unreliable
+    if seen_content {
+        n_groups += 1;
+    }
+    // Decide how groups map onto words.
+    let group_to_word: Vec<usize> = if n_groups == n_words {
+        (0..n_words).collect()
+    } else if n_groups == n_content {
+        (0..n_words).filter(|&i| has_alnum[i]).collect()
+    } else {
+        return None;
+    };
+    // Pass 2: assign token -> word.
+    let mut out = vec![None; ids.len()];
+    let mut group = 0usize;
+    let mut in_space_run = false;
+    let mut seen_content = false;
+    for (i, &id) in ids.iter().enumerate() {
+        if id == space_id {
+            in_space_run = true;
+            continue;
+        }
+        if in_space_run {
+            if seen_content {
+                group += 1;
+            }
+            in_space_run = false;
+        }
+        seen_content = true;
+        out[i] = Some(group_to_word[group]);
     }
     Some(out)
+}
+
+/// Split exactly like JS `text.split(/\s+/)` (then `filter(Boolean)`), so the
+/// server counts words the same way the web client does. Rust's
+/// `str::split_whitespace` disagrees with JS `\s` on some code points (e.g.
+/// U+0085 vs U+FEFF), which would silently desync the two word counts.
+fn split_words_js(text: &str) -> Vec<&str> {
+    fn is_js_space(c: char) -> bool {
+        matches!(c,
+            '\t' | '\n' | '\x0B' | '\x0C' | '\r' | ' ' | '\u{A0}'
+            | '\u{1680}' | '\u{2000}'..='\u{200A}' | '\u{2028}' | '\u{2029}'
+            | '\u{202F}' | '\u{205F}' | '\u{3000}' | '\u{FEFF}')
+    }
+    text.split(is_js_space).filter(|s| !s.is_empty()).collect()
 }
 
 fn run_chunk(
@@ -676,20 +792,55 @@ mod tests {
     fn word_map_segments_on_space_runs() {
         // ids: c1 S S c2 c3 S c4 -> 3 words, boundaries after each run.
         let ids = vec![100, 16, 16, 101, 102, 16, 103];
-        let map = word_map(&ids, 16, 3).unwrap();
+        let alnum = [true, true, true];
+        let map = word_map(&ids, 16, &alnum).unwrap();
         assert_eq!(
             map,
             vec![Some(0), None, None, Some(1), Some(1), None, Some(2)]
         );
-        assert!(word_map(&ids, 16, 4).is_none()); // too few boundaries for 4 words
+        assert!(word_map(&ids, 16, &[true, true, true, true]).is_none()); // too few boundaries
     }
 
     #[test]
     fn word_map_rejects_mismatched_counts() {
-        // Punctuation glues words: no space between "dog" and the next word.
-        let ids = vec![100, 101, 16, 102]; // 2 boundaries worth of content, 1 run
-        assert!(word_map(&ids, 16, 2).is_some());
-        assert!(word_map(&ids, 16, 3).is_none()); // too few boundaries
-        assert!(word_map(&[16, 16, 100, 16], 16, 1).is_some()); // leading run ignored
+        let ids = vec![100, 101, 16, 102];
+        assert!(word_map(&ids, 16, &[true, true]).is_some()); // 2 words, 2 groups
+        assert!(word_map(&ids, 16, &[true, true, true]).is_none()); // 3 words, only 2 groups
+        assert!(word_map(&ids, 16, &[true, false]).is_some()); // n_groups == n_words -> direct map even if one is punct-only
+        assert!(word_map(&[16, 16, 100, 16], 16, &[true]).is_some()); // leading run ignored
+    }
+
+    #[test]
+    fn word_map_allows_zero_token_words() {
+        // "a — b": G2P dropped the dash entirely -> 2 content groups for 3 words.
+        let ids = vec![100, 16, 101];
+        let map = word_map(&ids, 16, &[true, false, true]).unwrap();
+        assert_eq!(map, vec![Some(0), None, Some(2)]); // dash word gets no tokens
+        // G2P kept the dash as a token -> 3 groups for 3 words.
+        let ids = vec![100, 16, 200, 16, 101];
+        let map = word_map(&ids, 16, &[true, false, true]).unwrap();
+        assert_eq!(map, vec![Some(0), None, Some(1), None, Some(2)]);
+        // More groups than alnum words with punctuation present and even
+        // one-to-one impossible -> None.
+        let ids = vec![100, 16, 300, 16, 200, 16, 101]; // 4 groups, 2 content words
+        assert!(word_map(&ids, 16, &[true, false, true]).is_none());
+    }
+
+    #[test]
+    fn split_words_js_matches_js_semantics() {
+        assert_eq!(split_words_js("a  b\u{A0}c"), ["a", "b", "c"]); // nbsp splits
+        assert_eq!(split_words_js("a\u{FEFF}b"), ["a", "b"]); // JS \s matches FEFF
+        assert_eq!(split_words_js("a\u{85}b"), ["a\u{85}b"]); // JS \s does NOT split NEL
+        assert_eq!(split_words_js("  lead  trail "), ["lead", "trail"]);
+        assert_eq!(split_words_js("\u{2028}x\u{2029}y"), ["x", "y"]);
+    }
+
+    #[test]
+    fn split_clauses_keeps_intraword_punctuation() {
+        assert_eq!(split_clauses("Node.js is great."), vec!["Node.js is great."]);
+        assert_eq!(split_clauses("3.14 and 1,000 today."), vec!["3.14 and 1,000 today."]);
+        assert_eq!(split_clauses("http://x.io/a?b=1 ok."), vec!["http://x.io/a?b=1 ok."]);
+        assert_eq!(split_clauses("Dr. Smith works."), vec!["Dr.", " Smith works."]);
+        assert_eq!(split_clauses("Hello, world. Yes!"), vec!["Hello,", " world.", " Yes!"]);
     }
 }
