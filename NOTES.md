@@ -339,3 +339,48 @@ next to the other frontend/js copies. The module's relative import
 - ElevenLabs is removed entirely (frontend engine, server proxy, provider
   list, docs). Speed is capped at 2.0x everywhere (was 4.5x); CLI/tray were
   already capped at 2.0.
+
+## CPU/GPU device switch in the tray (2026-12-19)
+
+- New `Device` (`Cpu`/`Cuda`) in `server/src/config.rs`; persisted as
+  `device = "cpu" | "cuda"` in `~/.config/souffleur/config.toml` (default
+  `cpu`; missing key keeps old configs valid).
+- The tray (`souffleur-tray`) has a "Device" submenu: CPU / GPU (CUDA). The
+  GPU entry is disabled unless the binary is built with `--features cuda`
+  (`cfg!(feature = "cuda")`, same package/features as the server). The
+  selected device is written to the config; the tray poll loop re-reads the
+  config like it already did for `enabled`.
+- The server picks the device per synthesis: `SOUFFLEUR_DEVICE` (if set) wins,
+  else the config file. Engines are no longer `OnceLock<Engine>`; they live in
+  `EngineSlot<T>` (tts/mod.rs) = device-keyed `RwLock<Option<(Device, Arc<Engine>)>>`.
+  A device change drops the old sessions and builds new ones with the new
+  execution providers; an in-flight synthesis keeps its Arc and finishes on
+  the old engine. `kitten::voices()` uses `get_cached` so listing voices
+  never forces a device switch. Failed builds keep the old engine cached and
+  report the error (self-heals once the cause is fixed).
+- `SOUFFLEUR_DEVICE=cuda` on a non-cuda build now logs a warning and runs on
+  CPU (before: same, via the `other =>` arm). `SOUFFLEUR_DEVICE` set to a
+  value that is neither `cpu` nor `cuda` now falls back to the config file
+  (with a warning) instead of silently forcing CPU.
+- **CUDA silently fell back to CPU for months.** ort's static build dlopens
+  `libonnxruntime_providers_shared.so` (then the cuda provider) from the
+  **directory containing the executable** — not cwd, not LD_LIBRARY_PATH, not
+  the ld cache. The ORT logger never printed the failure (no logger wired up,
+  and EP registration failures are swallowed by default), so the CUDA build
+  looked installed but always ran on CPU. With the .so files next to the
+  binary the same build engages CUDA (~1.9 GB GPU on kokoro). Found by:
+  (1) `nvidia-smi` showing no souffleur process during synthesis, (2)
+  `LD_DEBUG=libs` showing zero cuda/cudnn library loads, (3) error surfaces
+  only via `error_on_failure()` on the dispatch. Fix: `souffleur install`
+  now copies `libonnxruntime_providers_{shared,cuda}.so` next to the binary
+  (from target/release) when present, and the CUDA build probes for them at
+  startup (warns + falls back to CPU if absent). Verified on this machine:
+  CUDA synth OK with libs beside the binary (~1.9 GB VRAM), CPU fallback +
+  warning without. Also fixed by the same work: installer's systemd unit now
+  uses `%h` as WorkingDirectory and ExecStart points at ~/.local/bin instead
+  of target/release, so installs no longer depend on the checkout.
+- - Not verified: actual CUDA inference for the new path — engines are built
+  with the same `execution_providers()` logic as before, but VRAM on this
+  machine was ~full earlier (see P5), so the cuda build was only
+  `cargo check --features cuda`ed, not run. GPU inference itself was last
+  verified 2026-12-17 (see P5).

@@ -51,7 +51,7 @@ struct Engine {
     voices: HashMap<String, VoiceTable>,
 }
 
-static ENGINE: OnceLock<Result<Engine, TtsError>> = OnceLock::new();
+static SLOT: super::EngineSlot<Engine> = super::EngineSlot::new();
 static G2P_US: OnceLock<G2P> = OnceLock::new();
 static G2P_GB: OnceLock<G2P> = OnceLock::new();
 
@@ -60,7 +60,7 @@ fn cache_dir() -> Result<PathBuf, TtsError> {
     Ok(PathBuf::from(home).join(".cache/le-souffleur"))
 }
 
-fn load_engine() -> Result<Engine, TtsError> {
+fn load_engine(device: souffleur_server::config::Device) -> Result<Engine, TtsError> {
     let cache = cache_dir()?;
     let onnx_path = cache.join("kokoro-v1.0.onnx");
     let voices_path = cache.join("voices-v1.0.bin");
@@ -75,7 +75,7 @@ fn load_engine() -> Result<Engine, TtsError> {
     }
 
     let env = super::ort_env()?;
-    let providers = super::execution_providers();
+    let providers = super::execution_providers(device);
     let mut builder =
         ort::session::Session::builder(&env).map_err(|e| TtsError::Engine(e.to_string()))?;
     if !providers.is_empty() {
@@ -123,8 +123,8 @@ fn load_engine() -> Result<Engine, TtsError> {
     Ok(Engine { env, session: Mutex::new(session), vocab, voices })
 }
 
-fn engine() -> Result<&'static Engine, TtsError> {
-    ENGINE.get_or_init(load_engine).as_ref().map_err(Clone::clone)
+fn engine(device: souffleur_server::config::Device) -> Result<std::sync::Arc<Engine>, TtsError> {
+    SLOT.get(device, load_engine)
 }
 
 /// misaki-rs G2P instances are pure data (hash maps, regexes); build one per
@@ -150,7 +150,8 @@ pub fn synthesize(text: &str, voice_id: &str, speed: f32) -> Result<(Vec<f32>, u
         return Err(TtsError::UnknownVoice(voice_id.to_string()));
     }
 
-    let eng = engine()?;
+    let device = super::selected_device();
+    let eng = engine(device)?;
     let table = eng
         .voices
         .get(voice_id)
@@ -178,7 +179,7 @@ pub fn synthesize(text: &str, voice_id: &str, speed: f32) -> Result<(Vec<f32>, u
             samples.extend(std::iter::repeat(0.0f32).take(silence));
         }
         first = false;
-        samples.extend(run_chunk(eng, table, chunk, speed)?);
+        samples.extend(run_chunk(&eng, table, chunk, speed)?);
     }
 
     // Kokoro's graph emits no per-token durations, so we cannot give real

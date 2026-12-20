@@ -211,7 +211,9 @@ selectable at run time. The tiny family sizes on disk are: pico 14 MB, nano
 24 MB, mini 89 MB. All three are Apache-2.0.
 
 The Rust server runs on the CPU by default. If you build it with
-`--features cuda`, you can set `SOUFFLEUR_DEVICE=cuda` to use the GPU. See
+`--features cuda`, you can pick `cuda` in the tray widget's Device menu (or set
+`device = "cuda"` in the config file / `SOUFFLEUR_DEVICE=cuda`) to use the
+GPU. The switch takes effect on the next synthesis, no restart needed. See
 README.md.
 
 ## Troubleshooting

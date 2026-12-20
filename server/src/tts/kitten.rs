@@ -130,7 +130,7 @@ struct Engine {
     tables: Mutex<HashMap<String, Arc<VoiceTable>>>,
 }
 
-static ENGINE: OnceLock<Result<Engine, TtsError>> = OnceLock::new();
+static SLOT: super::EngineSlot<Engine> = super::EngineSlot::new();
 static G2P_US: OnceLock<G2P> = OnceLock::new();
 
 fn cache_dir() -> Result<PathBuf, TtsError> {
@@ -155,7 +155,7 @@ fn language_available(eng: &Engine, lang: &str) -> bool {
     eng.languages.iter().any(|l| l == lang) && npz_exists(lang) && super::filter_allows(lang)
 }
 
-fn load_engine() -> Result<Engine, TtsError> {
+fn load_engine(device: souffleur_server::config::Device) -> Result<Engine, TtsError> {
     let dir = cache_dir()?;
     let config_path = dir.join("config.json");
     let vocab_path = dir.join("vocab.json");
@@ -195,7 +195,7 @@ fn load_engine() -> Result<Engine, TtsError> {
             .map_err(|e| TtsError::Engine(format!("vocab.json: {e}")))?;
 
     let env = super::ort_env()?;
-    let providers = super::execution_providers();
+    let providers = super::execution_providers(device);
     let mut builder =
         ort::session::Session::builder(&env).map_err(|e| TtsError::Engine(e.to_string()))?;
     if !providers.is_empty() {
@@ -217,8 +217,8 @@ fn load_engine() -> Result<Engine, TtsError> {
     })
 }
 
-fn engine() -> Result<&'static Engine, TtsError> {
-    ENGINE.get_or_init(load_engine).as_ref().map_err(Clone::clone)
+fn engine(device: souffleur_server::config::Device) -> Result<Arc<Engine>, TtsError> {
+    SLOT.get(device, load_engine)
 }
 
 /// Load (once) the style table for voice `<key>` of language `lang`, from
@@ -358,7 +358,8 @@ pub fn synthesize(text: &str, voice_id: &str, speed: f32) -> Result<(Vec<f32>, u
         return Err(TtsError::NothingToSpeak);
     }
 
-    let eng = engine()?;
+    let device = super::selected_device();
+    let eng = engine(device)?;
 
     // Voice id: strip `kitten:`, split at the LAST hyphen for the lang.
     let bare = voice_id.strip_prefix("kitten:").unwrap_or(voice_id);
@@ -370,7 +371,7 @@ pub fn synthesize(text: &str, voice_id: &str, speed: f32) -> Result<(Vec<f32>, u
     }
     // The language is filtered out by the installer selection, or its voice
     // table is missing: refuse to synthesize before doing any work.
-    if !language_available(eng, lang) {
+    if !language_available(&eng, lang) {
         return Err(TtsError::UnknownVoice(voice_id.to_string()));
     }
     let key_ok = eng
@@ -397,12 +398,12 @@ pub fn synthesize(text: &str, voice_id: &str, speed: f32) -> Result<(Vec<f32>, u
     // together with our own boundary markers. Boundary alignment is exact by
     // construction, at the cost of losing cross-word phonology.
     let space_id = eng.vocab.get(" ").copied();
-    let ids = encode_whole_text(eng, lang, text)?;
+    let ids = encode_whole_text(&eng, lang, text)?;
     let (ids, token_word) = match space_id.and_then(|sid| word_map(&ids, sid, &has_alnum)) {
         Some(map) => (ids, map),
         // Whole-text alignment failed (G2P inserted/dropped tokens, e.g.
         // numeral expansion): re-encode word by word, which aligns exactly.
-        None => encode_per_word(eng, lang, text)?,
+        None => encode_per_word(&eng, lang, text)?,
     };
     if ids.is_empty() {
         return Err(TtsError::NothingToSpeak);
@@ -419,7 +420,7 @@ pub fn synthesize(text: &str, voice_id: &str, speed: f32) -> Result<(Vec<f32>, u
             samples.extend(std::iter::repeat(0.0f32).take(CHUNK_SILENCE_SAMPLES));
         }
         let chunk_base = samples.len(); // where this chunk's audio lands
-        let (chunk_samples, spans) = run_chunk(eng, lang, key, chunk, first, speed)?;
+        let (chunk_samples, spans) = run_chunk(&eng, lang, key, chunk, first, speed)?;
         // spans[j] covers graph token j of this chunk, in chunk-local sample
         // coordinates; the chunk is framed as [0] + ids + [END, 0], so there
         // are ids.len() + 3 graph tokens and ids token k is graph token k+1.
@@ -712,12 +713,12 @@ fn postprocess(
 /// The Kitten voice list, as served by `GET /kitten/voices`:
 /// `[{"id":"<key>-<lang>","name":"<name> (<lang>)","lang","engine"}]`.
 pub fn voices() -> Result<Vec<VoiceInfo>, TtsError> {
-    let eng = engine()?;
+    let eng = SLOT.get_cached(super::selected_device(), load_engine)?;
     let mut langs: Vec<&String> = eng.languages.iter().collect();
     langs.sort();
     let mut out = Vec::new();
     for lang in langs {
-        if !language_available(eng, lang) {
+        if !language_available(&eng, lang) {
             continue;
         }
         let Some(defs) = eng.voices.get(lang) else { continue };

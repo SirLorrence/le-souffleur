@@ -183,7 +183,7 @@ async fn cmd_install() {
     let options = [
         "Server — souffleur-server on :8000 (Rust: extraction + Kokoro + Kitten)",
         "Daemon — souffleur-speak (read the selection)",
-        "Tray widget — souffleur-tray (voice & speed menu)",
+        "Tray widget — souffleur-tray (voice, speed & device menu)",
         "Browser extension — build + load-unpacked instructions",
         "Native messaging host — lets the browser extension start the server when it's not running",
     ];
@@ -202,6 +202,7 @@ async fn cmd_install() {
     // ---- 2. binaries -> ~/.local/bin
     std::fs::create_dir_all(&bin_dir).ok();
     let mut bins: Vec<&str> = vec!["souffleur"];
+    if picked.contains(&0) { bins.push("souffleur-server"); }
     if picked.contains(&1) { bins.push("souffleur-speak"); }
     if picked.contains(&2) { bins.push("souffleur-tray"); }
     if picked.contains(&4) { bins.push("souffleur-native-host"); }
@@ -210,6 +211,19 @@ async fn cmd_install() {
         let dst = bin_dir.join(b);
         if src.exists() && std::fs::copy(&src, &dst).is_ok() {
             println!("  installed {}", dst.display());
+        }
+    }
+    // ORT's CUDA provider ships as side-loaded shared libraries that must sit
+    // next to the executable (they are dlopened via an exe-relative path).
+    // Without them a cuda-enabled build silently falls back to CPU. Copy them
+    // when the build produced them (only `--features cuda` builds do).
+    for lib in ["libonnxruntime_providers_shared.so", "libonnxruntime_providers_cuda.so"] {
+        let src = target_dir.join(lib);
+        let dst = bin_dir.join(lib);
+        if src.exists() && std::fs::copy(&src, &dst).is_ok() {
+            println!("  installed {} (CUDA provider)", dst.display());
+        } else if lib.contains("cuda") {
+            println!("  note: {lib} not in {target_dir:?} — CUDA stays disabled (build with `--features cuda`)");
         }
     }
     if !env::var("PATH").unwrap_or_default().split(':').any(|p| p == bin_dir.to_string_lossy()) {
@@ -329,8 +343,8 @@ async fn cmd_install() {
             let unit_dir = home().join(".config/systemd/user");
             std::fs::create_dir_all(&unit_dir).ok();
             let unit = format!(
-                "[Unit]\nDescription=le souffleur server (:8000)\nAfter=network.target\n\n[Service]\nWorkingDirectory={s}\nEnvironment=SOUFFLEUR_FRONTEND={f}\nExecStart={t}/souffleur-server\nRestart=on-failure\n\n[Install]\nWantedBy=default.target\n",
-                s = repo.display(), t = target_dir.display(), f = repo.join("frontend").display()
+                "[Unit]\nDescription=le souffleur server (:8000)\nAfter=network.target\n\n[Service]\nWorkingDirectory=%h\nEnvironment=SOUFFLEUR_FRONTEND={f}\nExecStart={b}/souffleur-server\nRestart=on-failure\n\n[Install]\nWantedBy=default.target\n",
+                b = bin_dir.display(), f = repo.join("frontend").display()
             );
             std::fs::write(unit_dir.join("souffleur-server.service"), unit).ok();
             sh("systemctl", &["--user", "daemon-reload"], None);
@@ -371,7 +385,7 @@ async fn cmd_install() {
     println!("\nDone. Commands:");
     println!("  souffleur config     voice & speed (interactive)");
     println!("  souffleur-speak      read the current selection");
-    println!("  souffleur-tray       tray widget (voice, speed)");
+    println!("  souffleur-tray       tray widget (voice, speed, device)");
     println!("  hotkey: COSMIC Settings -> Keyboard -> Custom Shortcuts -> Command: souffleur-speak -> Super+Alt+S\n");
 }
 
