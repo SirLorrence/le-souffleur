@@ -85,17 +85,23 @@ non-interactive ollama-style clean install instead: stops any running
 libraries (auto-detected via `nvidia-smi`), (re)starts the systemd user
 service, relaunches the tray, registers the native messaging host, and
 rebuilds the extension. Your config, downloaded models, and language
-filter are kept. Flags: `--yes` for the unattended clean install,
-`--interactive` to force the wizard, `--with-models[=en,fr]` to also
-download the speech models (all ~430 MB, or just the listed languages),
-`--no-cuda` to skip the CUDA build.
+filter are kept.
+
+Flags:
+
+| Flag | Effect |
+| --- | --- |
+| `--yes`, `-y` | Unattended clean install, even in a terminal (default when there's no TTY) |
+| `--interactive`, `-i` | Force the question-and-answer wizard (needs a terminal) |
+| `--with-models` | Also download the speech models for all 16 languages (~430 MB) |
+| `--with-models=en,fr` | Download only the listed languages (comma-separated codes) and show only those languages |
+| `--cuda` | Build with CUDA explicitly (default: auto-detect via `nvidia-smi`) |
+| `--no-cuda` | Skip the CUDA build (CPU only) |
 
 It installs the binaries in `~/.local/bin` and leaves your existing
 voice/speed config alone (a default one is created on first install).
 
-`./install.sh --interactive` runs the old wizard instead: pick components,
-voices, languages for the model download, and whether to enable autostart.
-It asks about:
+The wizard (`--interactive`, or plain `./install.sh` in a terminal) asks about:
 
 - the Rust server (extraction + Kokoro + Kitten in-process),
 - `souffleur-speak`, the hotkey helper that reads the current selection,
