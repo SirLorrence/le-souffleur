@@ -321,6 +321,17 @@ app falls back to it when the server is unreachable (text/HTML input only;
 fetching a URL still needs the server). The vendored build is committed, so
 you only need wasm-pack when extraction itself changes.
 
+### In-browser Kitten-TTS (experimental)
+
+When no le souffleur server is reachable, the web app and the extension can
+synthesize with Kitten-TTS 2 entirely in the browser: the ONNX graph runs via
+vendored [onnxruntime-web](frontend/vendor/ort-web/), English phonemes come
+from the misaki dictionary, other languages from a vendored espeak-ng WASM
+build, and voice style tables come from `voices_<lang>.npz`, all cached in the
+browser Cache API after first use. See `frontend/vendor/README.md` for
+provenance and licenses (espeak-ng is GPL-3.0+). The in-browser path is
+automatic once no server is reachable; no flag is needed.
+
 ## Credits
 
 - [Kokoro](https://github.com/hexgrad/kokoro): hexgrad makes this TTS program.

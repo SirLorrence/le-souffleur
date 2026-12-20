@@ -22,15 +22,25 @@ export async function buildEngines() {
 
   if (WebSpeechEngine.isSupported()) engines.push(new WebSpeechEngine());
 
-  // No server (and none could be started): fall back to in-page Kokoro.
-  // WebGPU required. The extension reader page and offscreen document can load
-  // it from vendored files; the web app uses its import map + CDN.
-  if (!serverUp && typeof navigator !== "undefined" && navigator.gpu) {
+  // No server (and none could be started): fall back to in-page Kokoro and
+  // in-page Kitten. The extension reader page and offscreen document load
+  // them from vendored files; the web app uses its import map + CDN (kokoro)
+  // or vendored files (Kitten). Kitten runs in the wasm ort build too, so it
+  // does not require WebGPU.
+  if (!serverUp && typeof navigator !== "undefined") {
+    if (navigator.gpu) {
+      try {
+        const { KokoroBrowserEngine } = await import("./kokoro-browser.js");
+        engines.push(new KokoroBrowserEngine());
+      } catch (err) {
+        console.warn("kokoro-browser unavailable", err);
+      }
+    }
     try {
-      const { KokoroBrowserEngine } = await import("./kokoro-browser.js");
-      engines.push(new KokoroBrowserEngine());
+      const { KittenBrowserEngine } = await import("./kitten-browser.js");
+      engines.push(new KittenBrowserEngine());
     } catch (err) {
-      console.warn("kokoro-browser unavailable", err);
+      console.warn("kitten-browser unavailable", err);
     }
   }
 

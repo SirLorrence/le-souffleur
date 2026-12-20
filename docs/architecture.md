@@ -49,7 +49,7 @@ all.
 
 | Path | Language | Job |
 |---|---|---|
-| `frontend/` | JavaScript (ES modules) | The reader UI. No build step and no bundler. The browser loads the files as they are. |
+| `frontend/` | JavaScript (ES modules) | The reader UI. No build step and no bundler. The browser loads the files as they are. Ships an in-browser Kitten-TTS engine (`js/tts/kitten-browser.js` + `js/tts/kitten-core.js`): ort-web + espeak-ng WASM + the misaki dictionary, models fetched from Hugging Face and cached — used when no server is reachable. |
 | `server/` | Rust (axum) | Serves the frontend files. Extracts text in-process. Makes speech with the Kokoro and Kitten engines in-process. Aggregates the engine list at `/tts/providers`. |
 | `extension/` | JavaScript (Manifest-V3) | The Chrome extension: an on-page pill player, a read-mode tab, and a right-click menu. It wraps the same frontend modules. `extension/build.sh` copies the shared modules into `extension/lib/`. |
 | `server/src/bin/souffleur-speak.rs` | Rust | The helper program. It reads the primary selection and plays speech. See [DAEMON.md](DAEMON.md). |
