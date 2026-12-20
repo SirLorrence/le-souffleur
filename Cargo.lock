@@ -2762,6 +2762,7 @@ dependencies = [
  "espeak-rs",
  "hound",
  "ksni",
+ "libc",
  "misaki-rs",
  "ndarray",
  "npyz",

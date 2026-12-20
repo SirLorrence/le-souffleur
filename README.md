@@ -119,8 +119,10 @@ Open this address in your browser: http://localhost:8000
 
 The extension is a Manifest-V3 side panel. The extension reads the page that
 you are looking at. You do not paste text into the program. The extension
-talks to the local program, so the server must be running
-(`./dev.sh` or the systemd user service).
+prefers the local server, but does not require it: it probes
+`http://localhost:8000` and, if the server is down, either starts it itself
+(via a small native messaging host, see below) or falls back to the in-browser
+Kokoro engine (WebGPU) and finally to Web Speech.
 
 The build script copies the frontend modules and the vendored WASM build into
 `extension/lib/`:
@@ -135,23 +137,33 @@ Do these steps in Chrome:
 2. Make Developer mode active.
 3. Select "Load unpacked".
 4. Select the `extension/` directory.
-5. Select the le souffleur icon on the toolbar of a web page. The side panel
+5. If you want the extension to start the server for you when it is not
+   running, keep the "Native messaging host" option in `./install.sh`
+   (`souffleur install`). The extension works without it, but then the
+   server must be started by you, and the fallback is the in-browser
+   Kokoro engine.
+6. Select the le souffleur icon on the toolbar of a web page. The side panel
    opens.
-6. Select "▶ Read inline" to hear the page aloud with the current sentence
+7. Select "▶ Read inline" to hear the page aloud with the current sentence
    and word highlighted on the page itself, or "Clean page" for the plain
    reader view.
-7. Or right-click a selection and choose **Read this with le souffleur** to
+8. Or right-click a selection and choose **Read this with le souffleur** to
    hear just that selection. The panel opens and reads it inline.
+
+The extension's ID is pinned by the `key` in `extension/manifest.json`, so the
+native messaging host knows which extension may start the server.
 
 The inline mode highlights the word on the live page with the CSS Custom
 Highlight API; nothing is injected into the page's DOM except one `<style>`
-element. Synthesis still needs the server; the article extraction itself
+element. Synthesis prefers the server; the article extraction itself
 works offline via the vendored WASM build (`extractLocal`).
 
 If you change a frontend JavaScript file, run `extension/build.sh` again, and
-reload the extension in `chrome://extensions`. The
-extension cannot load the in-browser Kokoro engine. The Manifest-V3 content
-security policy blocks remote imports.
+reload the extension in `chrome://extensions`. The extension ships the
+in-browser Kokoro engine as a vendored copy (`frontend/vendor/kokoro/`),
+allowed by the Manifest-V3 content security policy (`'wasm-unsafe-eval'`), so
+it works even though remote imports are blocked; the model itself
+(~330 MB) downloads from Hugging Face on first use.
 
 ## Engines
 
@@ -169,7 +181,10 @@ The program shows only the groups that are available.
 - **System voices**: your operating system makes the speech. This group is
   available in a browser. Word highlight follows the system speech.
 - **Kokoro (in browser)**: the browser makes the speech with WebGPU. This
-  group is available in Chrome or Chromium when WebGPU works.
+  group is available in Chrome or Chromium when WebGPU works — in the web app
+  and in the browser extension (where it is the fallback when the server is
+  down and cannot be started, since the extension ships the engine vendored).
+  The model downloads on first use.
 
 ### GPU (optional)
 

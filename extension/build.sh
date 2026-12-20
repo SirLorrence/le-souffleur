@@ -8,6 +8,7 @@ LIB_DIR="$ROOT/extension/lib"
 mkdir -p "$LIB_DIR/tts"
 
 cp "$ROOT/frontend/js/api.js" "$LIB_DIR/"
+cp "$ROOT/frontend/js/server-launcher.js" "$LIB_DIR/"
 cp "$ROOT/frontend/js/extract-wasm.js" "$LIB_DIR/"
 # extract-wasm.js imports ../vendor/... which is correct for frontend/js/
 # (resolves to frontend/vendor/) but resolves to extension/vendor/ (missing)

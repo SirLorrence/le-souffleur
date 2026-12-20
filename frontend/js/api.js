@@ -1,11 +1,24 @@
 // Thin fetch wrappers around the Rust server. All return Promises.
 import { sanitizeTimings } from "./tts/timing.js";
+import { serverAvailable } from "./server-launcher.js";
 
 export const apiBase = () => (typeof window !== "undefined" && window.SOUFFLEUR_BASE) || "";
 
+// Fetch with one recovery attempt: on a network-level failure (server down),
+// ask the native messaging host to start the server, then retry once.
+async function serverFetch(path, init) {
+  try {
+    return await fetch(apiBase() + path, init);
+  } catch (err) {
+    if (err && err.name === "AbortError") throw err;
+    if (!(await serverAvailable({ force: true }))) throw err;
+    return fetch(apiBase() + path, init);
+  }
+}
+
 export async function extract({ url, text, html, source_url }) {
   try {
-    const resp = await fetch(apiBase() + "/extract", {
+    const resp = await serverFetch("/extract", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ url: url || null, text: text || null, html: html || null, source_url: source_url || null }),
@@ -30,13 +43,13 @@ export async function extract({ url, text, html, source_url }) {
 }
 
 export async function getVoices() {
-  const resp = await fetch(apiBase() + "/voices");
+  const resp = await serverFetch("/voices");
   if (!resp.ok) throw new Error(`Could not load voices (${resp.status})`);
   return resp.json();
 }
 
 async function legacySynthesizeUrl(text, voiceId) {
-  const resp = await fetch(apiBase() + "/synthesize", {
+  const resp = await serverFetch("/synthesize", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ text, voice_id: voiceId }),
@@ -50,7 +63,7 @@ async function legacySynthesizeUrl(text, voiceId) {
 // cannot provide them (client then uses proportionalSchedule). Falls back to
 // plain /synthesize on servers that predate /synthesize-timing.
 export async function synthesize(text, voiceId) {
-  const resp = await fetch(apiBase() + "/synthesize-timing", {
+  const resp = await serverFetch("/synthesize-timing", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ text, voice_id: voiceId }),
@@ -73,7 +86,7 @@ export async function synthesize(text, voiceId) {
 }
 
 export async function fetchProviders() {
-  const resp = await fetch(apiBase() + "/tts/providers");
+  const resp = await serverFetch("/tts/providers");
   if (!resp.ok) throw new Error(`providers failed (${resp.status})`);
   return resp.json();
 }

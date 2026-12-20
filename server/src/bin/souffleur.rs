@@ -1,6 +1,6 @@
 // souffleur — terminal front for le souffleur: `config` (voice/speed) and `install`.
 use std::env;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use dialoguer::theme::ColorfulTheme;
@@ -9,6 +9,11 @@ use souffleur_server::config;
 
 const SPEEDS: [f32; 6] = [0.75, 1.0, 1.25, 1.5, 1.75, 2.0];
 const PROVIDERS_URL: &str = "http://127.0.0.1:8000/tts/providers";
+
+// Native messaging host registration for the browser extension. The extension's
+// manifest.json carries a pinned "key", so its ID is stable across installs:
+const NATIVE_HOST_NAME: &str = "com.souffleur.host";
+const EXTENSION_ID: &str = "nhakcjciojedgddmcopgmbcnbefnmfoi";
 
 /// (voice_id for /speak, label) from /tts/providers; four Kokoro presets as fallback.
 async fn provider_voices() -> Vec<(String, String)> {
@@ -111,6 +116,62 @@ fn home() -> std::path::PathBuf {
     std::path::PathBuf::from(env::var("HOME").unwrap_or_else(|_| "/tmp".into()))
 }
 
+/// Manifest body for the native messaging host (stable ID via the extension's pinned key).
+fn native_host_manifest(host_path: &Path) -> serde_json::Value {
+    serde_json::json!({
+        "name": NATIVE_HOST_NAME,
+        "description": "le souffleur native host — lets the browser extension start the local server",
+        "path": host_path.to_string_lossy(),
+        "type": "stdio",
+        "allowed_origins": [format!("chrome-extension://{EXTENSION_ID}/")]
+    })
+}
+
+fn install_native_host(bin_dir: &Path) -> bool {
+    install_native_host_into(&home(), bin_dir)
+}
+
+/// Directories each browser flavor reads native-messaging manifests from.
+/// Flatpak variants live under ~/.var/app/<app-id>/... and are only used
+/// when the app's config dir already exists (i.e. the flatpak is installed).
+fn native_host_dirs(home: &Path) -> Vec<PathBuf> {
+    let mut dirs = vec![
+        home.join(".config/google-chrome/NativeMessagingHosts"),
+        home.join(".config/chromium/NativeMessagingHosts"),
+        home.join(".config/BraveSoftware/Brave-Browser/NativeMessagingHosts"),
+    ];
+    let flatpak = [
+        ("com.google.Chrome", "config/google-chrome/NativeMessagingHosts"),
+        ("org.chromium.Chromium", "config/chromium/NativeMessagingHosts"),
+        ("com.brave.Browser", "config/BraveSoftware/Brave-Browser/NativeMessagingHosts"),
+    ];
+    for (app, rel) in flatpak {
+        let base = home.join(".var/app").join(app);
+        if base.is_dir() {
+            dirs.push(base.join(rel));
+        }
+    }
+    dirs
+}
+
+fn install_native_host_into(home: &Path, bin_dir: &Path) -> bool {
+    let host_path = bin_dir.join("souffleur-native-host");
+    let body = serde_json::to_string_pretty(&native_host_manifest(&host_path)).expect("static manifest serializes");
+    let mut wrote = false;
+    for dir in native_host_dirs(home) {
+        match std::fs::create_dir_all(&dir)
+            .and_then(|_| std::fs::write(dir.join(format!("{NATIVE_HOST_NAME}.json")), &body))
+        {
+            Ok(()) => {
+                println!("  registered native host: {}", dir.join(format!("{NATIVE_HOST_NAME}.json")).display());
+                wrote = true;
+            }
+            Err(e) => eprintln!("  ! could not write {}: {e}", dir.display()),
+        }
+    }
+    wrote
+}
+
 async fn cmd_install() {
     let theme = ColorfulTheme::default();
     let repo = env::current_dir().expect("run from the repo root");
@@ -124,16 +185,17 @@ async fn cmd_install() {
         "Daemon — souffleur-speak (read the selection)",
         "Tray widget — souffleur-tray (voice & speed menu)",
         "Browser extension — build + load-unpacked instructions",
+        "Native messaging host — lets the browser extension start the server when it's not running",
     ];
     let picked = MultiSelect::with_theme(&theme)
         .with_prompt("Install what?  (space toggles, enter confirms)")
         .items(&options)
-        .defaults(&[true, true, true, true])
+        .defaults(&[true, true, true, true, true])
         .interact()
         .unwrap_or_default();
 
     // ---- 1. build the Rust workspace package (all bins that exist)
-    if picked.contains(&0) || picked.contains(&1) || picked.contains(&2) {
+    if picked.contains(&0) || picked.contains(&1) || picked.contains(&2) || picked.contains(&4) {
         sh("cargo", &["build", "--release"], Some(&repo));
     }
 
@@ -142,6 +204,7 @@ async fn cmd_install() {
     let mut bins: Vec<&str> = vec!["souffleur"];
     if picked.contains(&1) { bins.push("souffleur-speak"); }
     if picked.contains(&2) { bins.push("souffleur-tray"); }
+    if picked.contains(&4) { bins.push("souffleur-native-host"); }
     for b in &bins {
         let src = target_dir.join(b);
         let dst = bin_dir.join(b);
@@ -298,9 +361,65 @@ async fn cmd_install() {
         }
     }
 
+    // ---- 7. native messaging host (lets the extension start the server on demand)
+    if picked.contains(&4) {
+        if !install_native_host(&bin_dir) {
+            println!("  ! native host registration failed — the extension will fall back to browser Kokoro.");
+        }
+    }
+
     println!("\nDone. Commands:");
     println!("  souffleur config     voice & speed (interactive)");
     println!("  souffleur-speak      read the current selection");
     println!("  souffleur-tray       tray widget (voice, speed)");
     println!("  hotkey: COSMIC Settings -> Keyboard -> Custom Shortcuts -> Command: souffleur-speak -> Super+Alt+S\n");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn native_host_manifest_has_pinned_origin_and_path() {
+        let m = native_host_manifest(Path::new("/home/u/.local/bin/souffleur-native-host"));
+        assert_eq!(m["name"], "com.souffleur.host");
+        assert_eq!(m["type"], "stdio");
+        assert_eq!(m["path"], "/home/u/.local/bin/souffleur-native-host");
+        assert_eq!(
+            m["allowed_origins"][0],
+            format!("chrome-extension://{EXTENSION_ID}/")
+        );
+    }
+
+    #[test]
+    fn install_writes_manifest_for_chrome_and_chromium() {
+        let tmp = std::env::temp_dir().join(format!("souffleur-test-{}-nativehost", std::process::id()));
+        let home = tmp.join("home");
+        let bin = tmp.join("bin");
+        assert!(install_native_host_into(&home, &bin));
+        for rel in [
+            ".config/google-chrome/NativeMessagingHosts",
+            ".config/chromium/NativeMessagingHosts",
+            ".config/BraveSoftware/Brave-Browser/NativeMessagingHosts",
+        ] {
+            let p = home.join(rel).join("com.souffleur.host.json");
+            let body = std::fs::read_to_string(&p).unwrap_or_else(|e| panic!("manifest written at {}: {e}", p.display()));
+            let parsed: serde_json::Value = serde_json::from_str(&body).unwrap();
+            assert_eq!(parsed["name"], "com.souffleur.host");
+            assert_eq!(parsed["path"], bin.join("souffleur-native-host").to_string_lossy().as_ref());
+        }
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn install_adds_flatpak_dirs_only_when_present() {
+        let tmp = std::env::temp_dir().join(format!("souffleur-test-{}-flatpak", std::process::id()));
+        let home = tmp.join("home");
+        // Pretend the Chrome flatpak is installed.
+        std::fs::create_dir_all(home.join(".var/app/com.google.Chrome/config")).unwrap();
+        let dirs = native_host_dirs(&home);
+        assert!(dirs.iter().any(|d| d.ends_with(".var/app/com.google.Chrome/config/google-chrome/NativeMessagingHosts")));
+        assert!(!dirs.iter().any(|d| d.to_string_lossy().contains("com.brave.Browser")));
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
 }
