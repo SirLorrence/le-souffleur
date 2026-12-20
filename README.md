@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="docs/assets/souffleur-amber-512.png" alt="le souffleur — the lit s on amber" width="180">
+</p>
+
 # le souffleur
 
 le souffleur is a reader that works only on your computer. You give it a URL or
