@@ -56,25 +56,22 @@ export function proportionalSchedule(words, durationSec) {
 }
 
 /**
- * ElevenLabs character alignment -> per-word timings aligned to the words
- * from `splitWords(text)`. Returns null if alignment doesn't match the text.
- * @param {string} text
- * @param {{characters:string[], character_start_times_seconds:number[], character_end_times_seconds:number[]}} alignment
+ * Validate a server-provided timing array for the words of a sentence.
+ * Returns `[{start, end}, ...]` with finite numbers and `start <= end`,
+ * or null when the value is missing, malformed, or empty. The client then
+ * falls back to the proportional schedule.
+ * @param {unknown} value
  * @returns {{start:number,end:number}[]|null}
  */
-export function wordsFromCharAlignment(text, alignment) {
-  if (!alignment || !Array.isArray(alignment.characters)) return null;
-  const n = alignment.characters.length;
-  if (n !== text.length) return null;
-  const starts = wordStarts(text);
-  if (starts.length === 0) return null;
+export function sanitizeTimings(value) {
+  if (!Array.isArray(value) || value.length === 0) return null;
   const out = [];
-  for (let i = 0; i < starts.length; i++) {
-    const from = starts[i];
-    const to = (i + 1 < starts.length ? starts[i + 1] : n) - 1;
-    const start = alignment.character_start_times_seconds[from];
-    const end = alignment.character_end_times_seconds[to];
+  for (const t of value) {
+    if (!t || typeof t !== "object") return null;
+    const { start, end } = t;
     if (typeof start !== "number" || typeof end !== "number") return null;
+    if (!Number.isFinite(start) || !Number.isFinite(end)) return null;
+    if (end < start) return null;
     out.push({ start, end });
   }
   return out;

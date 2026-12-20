@@ -31,28 +31,23 @@ flowchart LR
         SPK -->|reads| CFG
     end
 
-    subgraph remote["Cloud (optional)"]
-        EL["ElevenLabs API"]
-    end
-
     UI -->|"HTTP :8000<br/>/extract, /synthesize, ..."| SRV
-    UI -->|"POST /tts/elevenlabs"| SRV
-    SRV -->|"HTTPS (API key hidden server side)"| EL
     UI -->|"Web Speech API or<br/>WebGPU Kokoro"| BROWSER["speech stays<br/>in the browser"]
     SRV -->|loads once at first use| CACHE["~/.cache/le-souffleur<br/>model cache"]
     UI -->|reads / writes| LS["localStorage<br/>(voice choice, session)"]
 ```
 
 The Rust server is the only program that the browser talks to. The server
-never talks to a cloud service except for the ElevenLabs proxy. Web Speech
-and the in-browser Kokoro path never leave the browser at all.
+never talks to a cloud service; all speech is made in-process or in the
+browser. Web Speech and the in-browser Kokoro path never leave the browser at
+all.
 
 ## The programs
 
 | Path | Language | Job |
 |---|---|---|
 | `frontend/` | JavaScript (ES modules) | The reader UI. No build step and no bundler. The browser loads the files as they are. |
-| `server/` | Rust (axum) | Serves the frontend files. Extracts text in-process. Makes speech with the Kokoro and Kitten engines in-process. Aggregates the engine list at `/tts/providers`. Proxies ElevenLabs at `/tts/elevenlabs`. |
+| `server/` | Rust (axum) | Serves the frontend files. Extracts text in-process. Makes speech with the Kokoro and Kitten engines in-process. Aggregates the engine list at `/tts/providers`. |
 | `extension/` | JavaScript (Manifest-V3) | The Chrome side panel. It wraps the same frontend modules. `extension/build.sh` copies the shared modules into `extension/lib/`. |
 | `server/src/bin/souffleur-speak.rs` | Rust | The helper program. It reads the primary selection and plays speech. See [DAEMON.md](DAEMON.md). |
 | `server/src/bin/souffleur.rs` | Rust | The `souffleur` CLI: `souffleur config` (voice/speed picker) and `souffleur install` (the install wizard). |
@@ -70,14 +65,17 @@ and the in-browser Kokoro path never leave the browser at all.
 3. You pick a voice. The picker stores the choice in the browser
    (`localStorage`, key `souffleur.voice`).
 4. You press play. The player asks the engine for each sentence in order.
-5. The frontend sends the sentence text and the voice id to `POST /synthesize`.
+5. The frontend sends the sentence text and the voice id to `POST /synthesize-timing`.
 6. The Rust server routes the voice id in-process (see the next section). The
-   engine returns samples. The server encodes them as WAV bytes.
+   engine returns samples plus per-word timings when they are available. The
+   server encodes them as a base64 WAV and returns both as JSON.
 7. The frontend plays the WAV with the Web Audio API.
-8. The highlighter follows the speech. Only the ElevenLabs engine returns
-   word timings. All other engines return none, so the frontend spreads the
-   highlight over the sentence length with the proportional schedule in
-   `frontend/js/tts/timing.js`.
+8. The highlighter follows the speech, using the timings from the server when
+   present: the Kitten engine returns real per-word timings derived from the
+   model's per-token durations, and the Kokoro engine returns a
+   syllable-weighted schedule. Otherwise (Web Speech, kokoro-browser, or an
+   alignment that fails internal consistency checks) the frontend falls back to
+   the proportional schedule in `frontend/js/tts/timing.js`.
 
 ## How a page becomes speech
 
@@ -119,8 +117,6 @@ Kitten engine needed no change in the helper program.
 | `SOUFFLEUR_PORT` | `8000` | The port of the Rust server. |
 | `SOUFFLEUR_FRONTEND` | `../frontend` | The directory of the frontend files. |
 | `SOUFFLEUR_DEVICE` | `cpu` | `cpu` or `cuda`. The CUDA execution provider only exists when the server is built with `--features cuda`. Without that build feature every value behaves like `cpu`. An unknown value logs a warning. |
-| `ELEVENLABS_API_KEY` | (none) | Your ElevenLabs key. Without it the program hides the ElevenLabs engine. |
-| `ELEVENLABS_MODEL_ID` | `eleven_multilingual_v2` | The ElevenLabs model. |
 
 The server uses port 8000 only.
 
@@ -134,13 +130,11 @@ The server uses port 8000 only.
 | `kitten` | The Rust server, in-process, onnx, CPU | 118 voices in 16 languages with the mini model. |
 | `webspeech` | The operating system | Web Speech API. The voices depend on your system. |
 | `kokoro-browser` | The browser, WebGPU | Kokoro runs inside Chrome or Chromium. |
-| `elevenlabs` | The cloud | The key stays on the server. The key never reaches the browser. |
 
 The frontend shows only the engines that are available. The Rust server builds
-the engine list: it always lists the Kokoro voices, it adds the ElevenLabs
-provider when the key is set, and it lists the Kitten voices from the local
-model cache. An absent model cache means the Kitten engine is hidden. The
-program does not fail.
+the engine list: it always lists the Kokoro voices and it lists the Kitten
+voices from the local model cache. An absent model cache means the Kitten
+engine is hidden. The program does not fail.
 
 ## The language filter
 

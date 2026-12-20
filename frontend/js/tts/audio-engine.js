@@ -40,7 +40,10 @@ export class AudioEngine {
     if (this._opts !== opts) return; // superseded while loading
 
     this._words = sentence.words;
-    this._timings = entry.timings || null;
+    // Use the server's per-word timings only when they line up exactly with
+    // this sentence's words; otherwise fall back to the proportional schedule.
+    this._timings =
+      entry.timings && entry.timings.length === this._words.length ? entry.timings : null;
     this._lastWord = -1;
 
     const a = this.audio;

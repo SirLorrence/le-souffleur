@@ -138,7 +138,7 @@ fn g2p_for(voice_id: &str) -> &'static G2P {
 }
 
 /// Synthesize `text` with a Kokoro voice id (`af_*`, `am_*`, `bm_*`, ...).
-pub fn synthesize(text: &str, voice_id: &str, speed: f32) -> Result<(Vec<f32>, u32), TtsError> {
+pub fn synthesize(text: &str, voice_id: &str, speed: f32) -> Result<(Vec<f32>, u32, Option<Vec<(f64, f64)>>), TtsError> {
     if text.trim().is_empty() {
         return Err(TtsError::NothingToSpeak);
     }
@@ -181,7 +181,91 @@ pub fn synthesize(text: &str, voice_id: &str, speed: f32) -> Result<(Vec<f32>, u
         samples.extend(run_chunk(eng, table, chunk, speed)?);
     }
 
-    Ok((samples, SAMPLE_RATE))
+    // Kokoro's graph emits no per-token durations, so we cannot give real
+    // alignment. Spread the audio across words by syllable count (a better
+    // proxy for spoken length than letter count). Returns None only for
+    // degenerate input; the client also falls back gracefully.
+    let duration = samples.len() as f64 / SAMPLE_RATE as f64;
+    let timings = syllable_schedule(text, duration);
+
+    Ok((samples, SAMPLE_RATE, timings))
+}
+
+/// Per-word `(start, end)` seconds spread across the whitespace-separated
+/// words of `text`. Weights are syllable counts with extra dwell after
+/// punctuation (mirrors the client's letter-count heuristic, but in
+/// pronounced-syllable units, which track Kokoro's rendering more closely).
+/// Returns `None` when there is nothing to schedule.
+fn syllable_schedule(text: &str, duration: f64) -> Option<Vec<(f64, f64)>> {
+    let words: Vec<&str> = text.split_whitespace().collect();
+    if words.is_empty() || duration <= 0.0 {
+        return None;
+    }
+    let weights: Vec<f64> = words.iter().map(|w| word_weight(w)).collect();
+    let total: f64 = weights.iter().sum();
+    if total <= 0.0 {
+        return None;
+    }
+    let mut t = 0.0f64;
+    let mut out = Vec::with_capacity(words.len());
+    for w in &weights {
+        let slot = duration * (w / total);
+        out.push((t, t + slot));
+        t += slot;
+    }
+    Some(out)
+}
+
+/// Weight of one word: syllable count, plus dwell after clause/sentence
+/// punctuation (a comma roughly doubles a short word's slot; terminal
+/// punctuation quadruples it).
+fn word_weight(word: &str) -> f64 {
+    let mut w = syllable_count(word) as f64;
+    if ends_with_punct(word, &[',', ';', ':']) {
+        w += 2.0;
+    } else if ends_with_sentence_punct(word) {
+        w += 4.0;
+    }
+    w
+}
+
+fn ends_with_punct(word: &str, puncts: &[char]) -> bool {
+    word.chars().last().is_some_and(|c| puncts.contains(&c))
+}
+
+/// Sentence-final punctuation, tolerating one trailing quote/bracket
+/// (`dog."` / `dog.)'`).
+fn ends_with_sentence_punct(word: &str) -> bool {
+    let trimmed = word.trim_end_matches(['"', '\'', ')', ']', '}', '\u{2019}', '\u{201d}', '»']);
+    trimmed.chars().last().is_some_and(|c| matches!(c, '.' | '!' | '?'))
+}
+
+/// Syllable estimate for one word: count maximal runs of vowel letters
+/// (aeiouy). A floor of 1 keeps punctuation-only tokens from collapsing the
+/// schedule. This is a heuristic, not a linguistic count.
+fn syllable_count(word: &str) -> usize {
+    let w: String = word
+        .chars()
+        .filter(|c| c.is_alphabetic())
+        .collect::<String>()
+        .to_lowercase();
+    if w.is_empty() {
+        return 1;
+    }
+    let is_vowel = |c: char| "aeiouy".contains(c);
+    let mut count = 0usize;
+    let mut in_vowel = false;
+    for c in w.chars() {
+        if is_vowel(c) {
+            if !in_vowel {
+                count += 1;
+                in_vowel = true;
+            }
+        } else {
+            in_vowel = false;
+        }
+    }
+    count.max(1)
 }
 
 fn run_chunk(
@@ -241,26 +325,46 @@ mod tests {
     }
 
     #[test]
+    fn syllable_count_counts_vowel_groups() {
+        assert_eq!(syllable_count("the"), 1);
+        assert_eq!(syllable_count("hello"), 2);
+        assert_eq!(syllable_count("bee"), 1);
+        assert_eq!(syllable_count("beautiful"), 3); // eau + i + u
+        assert_eq!(syllable_count("rhythm"), 1); // y counts as a vowel
+        assert_eq!(syllable_count("!!!"), 1); // floor of 1
+    }
+
+    #[test]
+    fn word_weight_adds_punctuation_dwell() {
+        assert_eq!(word_weight("cat"), 1.0);
+        assert_eq!(word_weight("cat,"), 3.0); // +2 for the comma
+        assert_eq!(word_weight("cat."), 5.0); // +4 for sentence-final period
+        assert_eq!(word_weight("cat!\""), 5.0); // trailing quote tolerated
+        assert_eq!(word_weight("cat:"), 3.0);
+    }
+
+    #[test]
+    fn syllable_schedule_is_contiguous_and_spans_duration() {
+        let s = syllable_schedule("one two three four.", 4.0).unwrap();
+        assert_eq!(s.len(), 4);
+        assert_eq!(s[0].0, 0.0);
+        assert!((s[3].1 - 4.0).abs() < 1e-9);
+        for w in s.windows(2) {
+            assert!((w[1].0 - w[0].1).abs() < 1e-9);
+        }
+        // sentence-final word gets the most time (1 syllable + 4 dwell)
+        for w in &s[..3] {
+            assert!(s[3].1 - s[3].0 > w.1 - w.0);
+        }
+        assert_eq!(syllable_schedule("", 1.0), None);
+        assert_eq!(syllable_schedule("hi", 0.0), None);
+    }
+
+    #[test]
     fn empty_text_is_nothing_to_speak() {
         // Voice lookup happens after the emptiness check, so this error does
         // not depend on the model being present.
         let err = super::super::kokoro::synthesize("", "af_heart", 1.0).unwrap_err();
         assert!(matches!(err, TtsError::NothingToSpeak));
-    }
-}
-#[cfg(test)]
-mod phoneme_probe {
-    use super::{G2P, Language};
-    #[test]
-    fn print_test_sentence_phonemes() {
-        let (phones, _) = G2P::new(Language::EnglishUS)
-            .g2p("The quick brown fox jumps over the lazy dog. Pack my box with five dozen liquor jugs.")
-            .unwrap();
-        // misaki-rs 0.12, en-us. Sanity anchors only — exact strings can
-        // shift across G2P versions; what matters is that G2P produces
-        // IPA-ish output our token filter can consume.
-        assert!(phones.starts_with("ðə"), "got: {phones}");
-        assert!(phones.contains("kw"), "got: {phones}");
-        assert!(phones.ends_with("ʤˈʌɡz."), "got: {phones}");
     }
 }

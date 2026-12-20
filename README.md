@@ -170,9 +170,6 @@ The program shows only the groups that are available.
   available in a browser. Word highlight follows the system speech.
 - **Kokoro (in browser)**: the browser makes the speech with WebGPU. This
   group is available in Chrome or Chromium when WebGPU works.
-- **ElevenLabs (cloud)**: a cloud service makes the speech. The program shows
-  this group only when you set the `ELEVENLABS_API_KEY` environment variable.
-  The key stays on the server. The key never reaches the browser.
 
 ### GPU (optional)
 
@@ -203,10 +200,6 @@ speed improvement.
 
 ### Environment variables
 
-- `ELEVENLABS_API_KEY`: your ElevenLabs key. Optional. Without this variable,
-  the program does not show the ElevenLabs group.
-- `ELEVENLABS_MODEL_ID`: the ElevenLabs model. Optional. The default is
-  `eleven_multilingual_v2`.
 - `SOUFFLEUR_PORT`: the port that the server listens on. Optional. The default
   is `8000`.
 - `SOUFFLEUR_DEVICE`: `cpu` (the default) or `cuda`. The CUDA option works

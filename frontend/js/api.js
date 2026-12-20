@@ -1,4 +1,5 @@
 // Thin fetch wrappers around the Rust server. All return Promises.
+import { sanitizeTimings } from "./tts/timing.js";
 
 export const apiBase = () => (typeof window !== "undefined" && window.SOUFFLEUR_BASE) || "";
 
@@ -34,8 +35,7 @@ export async function getVoices() {
   return resp.json();
 }
 
-// Returns an object URL for the synthesized sentence's WAV audio.
-export async function synthesizeUrl(text, voiceId) {
+async function legacySynthesizeUrl(text, voiceId) {
   const resp = await fetch(apiBase() + "/synthesize", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -43,6 +43,33 @@ export async function synthesizeUrl(text, voiceId) {
   });
   if (!resp.ok) throw new Error(`Synthesis failed (${resp.status})`);
   return URL.createObjectURL(await resp.blob());
+}
+
+// Returns {url, timings} for the synthesized sentence. `timings` is an array
+// of {start, end} per whitespace-separated word, or null when the server
+// cannot provide them (client then uses proportionalSchedule). Falls back to
+// plain /synthesize on servers that predate /synthesize-timing.
+export async function synthesize(text, voiceId) {
+  const resp = await fetch(apiBase() + "/synthesize-timing", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ text, voice_id: voiceId }),
+  });
+  if (resp.status === 404 || resp.status === 405) {
+    return { url: await legacySynthesizeUrl(text, voiceId), timings: null };
+  }
+  if (!resp.ok) {
+    let detail = `Synthesis failed (${resp.status})`;
+    try {
+      const body = await resp.json();
+      if (body && typeof body.detail === "string") detail = body.detail;
+    } catch (_) { /* keep default */ }
+    throw new Error(detail);
+  }
+  const body = await resp.json();
+  const bytes = Uint8Array.from(atob(body.audio || ""), (c) => c.charCodeAt(0));
+  const url = URL.createObjectURL(new Blob([bytes], { type: "audio/wav" }));
+  return { url, timings: sanitizeTimings(body.timings) };
 }
 
 export async function fetchProviders() {

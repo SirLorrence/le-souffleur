@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
-  wordStarts, wordIndexAtChar, proportionalSchedule, wordsFromCharAlignment, splitWords,
+  wordStarts, wordIndexAtChar, proportionalSchedule, sanitizeTimings, splitWords,
 } from "../js/tts/timing.js";
 
 test("wordStarts returns char offsets", () => {
@@ -58,26 +58,20 @@ test("empty word list returns empty schedule", () => {
   assert.deepEqual(proportionalSchedule([], 3), []);
 });
 
-// --- ElevenLabs alignment ---
+// --- sanitizeTimings (server-provided per-word timings) ---
 
-test("wordsFromCharAlignment maps char times to word spans", () => {
-  const text = "ab cd";
-  const alignment = {
-    characters: ["a", "b", " ", "c", "d"],
-    character_start_times_seconds: [0, 0.1, 0.2, 0.3, 0.4],
-    character_end_times_seconds: [0.1, 0.2, 0.3, 0.4, 0.5],
-  };
-  assert.deepEqual(wordsFromCharAlignment(text, alignment), [
-    { start: 0, end: 0.3 },
-    { start: 0.3, end: 0.5 },
-  ]);
+test("sanitizeTimings accepts a well-formed array", () => {
+  const t = [{ start: 0, end: 0.5 }, { start: 0.5, end: 1 }];
+  assert.deepEqual(sanitizeTimings(t), t);
 });
 
-test("wordsFromCharAlignment returns null on length mismatch", () => {
-  const alignment = {
-    characters: ["a"],
-    character_start_times_seconds: [0],
-    character_end_times_seconds: [1],
-  };
-  assert.equal(wordsFromCharAlignment("ab cd", alignment), null);
+test("sanitizeTimings rejects malformed input", () => {
+  assert.equal(sanitizeTimings(null), null);
+  assert.equal(sanitizeTimings("nope"), null);
+  assert.equal(sanitizeTimings([]), null);
+  assert.equal(sanitizeTimings([{ start: 0 }]), null);
+  assert.equal(sanitizeTimings([{ start: NaN, end: 1 }]), null);
+  assert.equal(sanitizeTimings([{ start: Infinity, end: 1 }]), null);
+  assert.equal(sanitizeTimings([{ start: 2, end: 1 }]), null);
+  assert.equal(sanitizeTimings([{ start: "0", end: 1 }]), null);
 });

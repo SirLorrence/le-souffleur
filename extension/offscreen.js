@@ -58,7 +58,7 @@ async function loadPersisted() {
     // Accept any finite rate in the slider range (the panel persists 0.1 steps,
     // e.g. 1.3, which is not a pill-step speed); clamp + round, don't reset.
     if (!Number.isFinite(speed)) speed = 1;
-    else speed = Math.round(Math.min(4.5, Math.max(0.5, speed)) * 100) / 100;
+    else speed = Math.round(Math.min(2, Math.max(0.5, speed)) * 100) / 100;
     const voice = typeof o["pill.voice"] === "string" ? o["pill.voice"] : null;
     return { speed, voice };
   } catch (_) {
@@ -278,7 +278,7 @@ async function handleSetSpeed(tabId, msg) {
   let v = Number(msg.speed);
   if (!Number.isFinite(v)) return;
   // Accept any finite rate in the slider range (e.g. a panel-set 1.3); don't snap to pill steps.
-  v = Math.round(Math.min(4.5, Math.max(0.5, v)) * 100) / 100;
+  v = Math.round(Math.min(2, Math.max(0.5, v)) * 100) / 100;
   await savePref("pill.speed", v);
   const s = sessions.get(tabId);
   if (s) {
