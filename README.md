@@ -137,7 +137,7 @@ Open this address in your browser: http://localhost:8000
 
 ### The Chrome extension
 
-The extension is a Manifest-V3 side panel. The extension reads the page that
+The extension is a Manifest-V3 extension. It reads the page that
 you are looking at. You do not paste text into the program. The extension
 prefers the local server, but does not require it: it probes
 `http://localhost:8000` and, if the server is down, either starts it itself
@@ -162,13 +162,14 @@ Do these steps in Chrome:
    (`souffleur install`). The extension works without it, but then the
    server must be started by you, and the fallback is the in-browser
    Kokoro engine.
-6. Select the le souffleur icon on the toolbar of a web page. The side panel
-   opens.
-7. Select "▶ Read inline" to hear the page aloud with the current sentence
-   and word highlighted on the page itself, or "Clean page" for the plain
-   reader view.
-8. Or right-click a selection and choose **Read this with le souffleur** to
-   hear just that selection. The panel opens and reads it inline.
+6. Select the le souffleur icon on the toolbar of a web page. A small pill
+   appears on the page — that is the player. Use it to play/pause, change the
+   speed, pick a voice, or dismiss it.
+7. Or right-click a selection and choose **Read this with le souffleur** to
+   hear just that selection, read inline on the page.
+8. To read the page away from its own styling, press the page button on the
+   pill. It opens a clean read-mode tab with the pulled text, the usual
+   playback controls, and follow-along highlighting.
 
 The extension's ID is pinned by the `key` in `extension/manifest.json`, so the
 native messaging host knows which extension may start the server.

@@ -7,7 +7,7 @@
 window.requestAnimationFrame = (cb) => setTimeout(() => cb(performance.now()), 50);
 window.cancelAnimationFrame = (id) => clearTimeout(id);
 
-// Same default backend the side panel uses (see sidepanel.js).
+// Same default backend the reader page uses (see reader.js).
 window.SOUFFLEUR_BASE = "http://localhost:8000";
 window.SOUFFLEUR_KOKORO_URL = chrome.runtime.getURL("lib/vendor/kokoro/kokoro.web.js");
 window.SOUFFLEUR_ORT_URL = chrome.runtime.getURL("lib/vendor/ort/");
@@ -64,7 +64,7 @@ async function loadPersisted() {
   let voice = null;
   try {
     const o = (await chrome.runtime.sendMessage({ target: "bg", type: "pill:storage-get", keys: PREF_KEYS })) || {};
-    // Accept any finite rate in the slider range (the panel persists 0.1 steps,
+    // Accept any finite rate in the slider range (the slider persists 0.1 steps,
     // e.g. 1.3, which is not a pill-step speed); clamp + round, don't reset.
     const s = Number(o["pill.speed"]);
     if (Number.isFinite(s)) speed = clampSpeedVal(s);
@@ -180,7 +180,7 @@ async function createSession(tabId, segments) {
     engineId, voiceId,
     state: "idle", currentIndex: 0, lastWord: -1, createdAt: Date.now(),
   };
-  // Mirror the effective choice back into pill prefs so the side panel and the
+  // Mirror the effective choice back into pill prefs so the reader page and the
   // next pill session agree (no-op values cost nothing).
   savePref("pill.speed", speed);
   if (engineId && voiceId) savePref("pill.voice", `${engineId}:${voiceId}`);
@@ -300,7 +300,7 @@ function handleToggle(tabId) {
 async function handleSetSpeed(tabId, msg) {
   let v = Number(msg.speed);
   if (!Number.isFinite(v)) return;
-  // Accept any finite rate in the slider range (e.g. a panel-set 1.3); don't snap to pill steps.
+  // slider range (e.g. a slider-persisted 1.3); don't snap to pill steps.
   v = Math.round(Math.min(2, Math.max(0.5, v)) * 100) / 100;
   await savePref("pill.speed", v);
   pushRemoteConfig({ speed: v }); // tray + CLI

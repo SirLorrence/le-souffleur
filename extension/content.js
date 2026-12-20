@@ -1,5 +1,5 @@
 // content.js — le souffleur inline mode: read the live page, paint highlights over it.
-// Classic script (no imports), injected on demand by the side panel. Idempotent.
+// Classic script (no imports), injected on demand by the service worker. Idempotent.
 // Never mutates the page DOM except one <style> element with the ::highlight rules.
 (() => {
   if (globalThis.__souffleurContent) return; // injected twice = no-op
@@ -135,9 +135,15 @@
     }
   }
 
+  // Ranges overlap iff neither ends before (or at) the other's start.
+  // compareBoundaryPoints(END_TO_START, other) returns >= 0 when `other` ends
+  // at or before this range begins — verified against MDN semantics: the
+  // named (source) boundary of `other` is compared against this range's other
+  // boundary. The old `> 0 &&` version asked for both ranges to end before
+  // the other began, which is impossible, so no selection ever matched.
   function overlaps(a, b) {
-    return a.compareBoundaryPoints(Range.END_TO_START, b) > 0 &&
-           b.compareBoundaryPoints(Range.END_TO_START, a) > 0;
+    return a.compareBoundaryPoints(Range.END_TO_START, b) < 0 &&
+           b.compareBoundaryPoints(Range.END_TO_START, a) < 0;
   }
 
   function selectionSpan() {
@@ -162,7 +168,7 @@
   const PILL_SPEEDS = [0.5, 0.75, 1, 1.25, 1.5, 1.75, 2];
 
   // Next playback rate strictly above `cur`, wrapping to the first step at the
-  // top. Comparison-based, not an index lookup: the panel can persist off-step
+  // top. Comparison-based, not an index lookup: the reader page can persist off-step
   // rates (e.g. 1.3) which indexOf would miss and snap back onto the step grid.
   function nextSpeedStep(cur) {
     let c = Number(cur);
@@ -171,6 +177,7 @@
     return PILL_SPEEDS[0];
   }
 
+  const SVG_PAGE = '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" aria-hidden="true"><path d="M6 3h8l4 4v14a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1z" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/><path d="M14 3v4h4" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/><path d="M8.5 12h7M8.5 15.5h7M8.5 8.5h3.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>';
   const SVG_PLAY = '<svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor" aria-hidden="true"><path d="M8 5v14l11-7z"/></svg>';
   const SVG_PAUSE = '<svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor" aria-hidden="true"><path d="M7 5h3.6v14H7zM13.4 5H17v14h-3.6z"/></svg>';
   const SVG_SPEAKER = '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" aria-hidden="true"><path d="M4 9.5v5h3.5L12 18.6V5.4L7.5 9.5H4z" fill="currentColor"/><path d="M15.3 9.2a4 4 0 0 1 0 5.6M17.8 6.7a7.4 7.4 0 0 1 0 10.6" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>';
@@ -239,6 +246,7 @@
         '<button class="icon-btn play" type="button" aria-label="Play or pause">' + SVG_PLAY + "</button>" +
         '<button class="speed" type="button" aria-label="Playback speed">1×</button>' +
         '<button class="icon-btn voicebtn" type="button" aria-label="Choose voice" aria-expanded="false">' + SVG_SPEAKER + "</button>" +
+        '<button class="icon-btn pagebtn" type="button" aria-label="Open clean reading page" title="Open clean reading page">' + SVG_PAGE + "</button>" +
         '<div class="popup" hidden></div>' +
       "</div>";
     const p = {
@@ -247,6 +255,7 @@
       playBtn: shadow.querySelector(".play"),
       speedBtn: shadow.querySelector(".speed"),
       voiceBtn: shadow.querySelector(".voicebtn"),
+      pageBtn: shadow.querySelector(".pagebtn"),
       popup: shadow.querySelector(".popup"),
       closeBtn: shadow.querySelector(".close"),
     };
@@ -256,6 +265,11 @@
       p.popup.hidden = !p.popup.hidden;
       p.voiceBtn.setAttribute("aria-expanded", String(!p.popup.hidden));
       if (!p.popup.hidden) renderVoicePopup();
+    });
+    p.pageBtn.addEventListener("click", () => {
+      p.popup.hidden = true;
+      p.voiceBtn.setAttribute("aria-expanded", "false");
+      sendPill({ type: "souffleur:open-page" });
     });
     p.closeBtn.addEventListener("click", dismissPill);
     shadow.addEventListener("click", (e) => {
@@ -382,25 +396,7 @@
     if (!pill.popup.hidden) renderVoicePopup();
   }
 
-  function togglePillVisibility() {
-    const existing = document.getElementById(PILL_HOST_ID);
-    if (existing) {
-      const hidden = existing.style.display === "none";
-      existing.style.display = hidden ? "" : "none";
-      pillShown = hidden;
-      if (hidden) {
-        buildMap(); // refresh element references for hover/click affordances
-        sendOffscreen({ type: "pill:request-state" });
-      } else {
-        setHoverVisible(false);
-      }
-      return;
-    }
-    pill = buildPill();
-    pillShown = true;
-    pillPrepared = false;
-    voiceSig = null;
-    pillState = { state: "idle", speed: 1, engineId: "", voiceId: "", remainingSec: 0, totalSec: 0, voices: [] };
+  function seedPillSpeed() {
     // Seed the speed label from storage so a fresh pill doesn't flash "1×";
     // the offscreen broadcast will confirm (and owns the value from then on).
     try {
@@ -414,8 +410,40 @@
         }
       });
     } catch (_) { /* storage unavailable — the offscreen broadcast corrects shortly */ }
-    buildMap(); // prime element references for hover/click affordances
-    sendOffscreen({ type: "pill:request-state" });
+  }
+
+  function showPill(opts) {
+    opts = opts || {};
+    const existing = document.getElementById(PILL_HOST_ID);
+    if (existing) {
+      existing.style.display = "";
+      pillShown = true;
+      buildMap(); // refresh element references for hover/click affordances
+      sendOffscreen({ type: "pill:request-state" });
+    } else {
+      pill = buildPill();
+      pillShown = true;
+      pillPrepared = false;
+      voiceSig = null;
+      pillState = { state: "idle", speed: 1, engineId: "", voiceId: "", remainingSec: 0, totalSec: 0, voices: [] };
+      seedPillSpeed();
+      buildMap(); // prime element references for hover/click affordances
+      sendOffscreen({ type: "pill:request-state" });
+    }
+    if (opts.prepared) pillPrepared = true;
+    if (opts.flash) flashPillTime();
+    return pill;
+  }
+
+  function togglePillVisibility() {
+    const existing = document.getElementById(PILL_HOST_ID);
+    if (existing && existing.style.display !== "none") {
+      existing.style.display = "none";
+      pillShown = false;
+      setHoverVisible(false);
+      return;
+    }
+    showPill();
   }
 
   function dismissPill() {
@@ -572,6 +600,7 @@
   chrome.runtime.onMessage.addListener((msg) => {
     if (!msg || typeof msg.type !== "string") return false;
     if (msg.type === "pill:toggle-visibility") { togglePillVisibility(); return false; }
+    if (msg.type === "pill:show") { showPill(msg); return false; }
     if (msg.type === "pill:state") { onPillState(msg); return false; }
     return false;
   });

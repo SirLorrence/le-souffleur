@@ -443,3 +443,32 @@ a session exists and applies speed to the live player (voice applies from the
 next sentence); the tray re-reads config.toml every 200 ms as before. Trade-off:
 sync rides the HTTP API — if the server is down, both sides keep their local
 state and silently re-sync on the next poll.
+
+## 2026-12-20 — extension: right-click selection read fixed; side panel removed; pill gains "page" button
+The "Read this with le souffleur" right-click menu never worked: `overlaps()` in
+`extension/content.js` used `compareBoundaryPoints(END_TO_START)` with `> 0` on both
+sides, which is only true when both ranges end before the other begins — impossible —
+so `selectionSpan()` always returned null and the panel always showed "Select some
+text inside the page first." Fixed to the correct strict-overlap comparison
+(`< 0 && < 0`) and E2E-verified: right-clicked selection maps to segments, playback
+starts, and the pill renders the selection length (0:03).
+
+The side panel is gone (sidepanel.html/js, inline.js, `sidePanel` permission and
+`side_panel` key removed; the "Open le souffleur panel" context-menu item removed).
+Its two jobs were rehomed:
+- Right-click read: the context-menu handler now snapshots the selection via the
+  content script, slices the segment list, and starts an offscreen session playing
+  just the selection; the pill is shown with prepared=true. Flash-on-failure replaces
+  the old in-panel error message.
+- Clean-page read mode: the pill grew a "page" button (document icon). Clicking it
+  sends `souffleur:open-page`; the service worker snapshots the tab's outerHTML into
+  chrome.storage.session (8 MiB cap) and opens extension/reader.html in a new tab —
+  a read-mode view of the article using the same frontend reader modules
+  (extract-wasm + Reader + Player). Verified end-to-end in headless Brave: pill
+  play/pause state from offscreen, button position, reader route renders 15
+  sentences + outline from the live page, title set from extraction.
+
+Verification: headless-Brave CDP harness (article page over local http.server,
+an extension loaded via --load-extension, CDP for selection/pill/reader assertions).
+`node --test frontend/test/*.test.js` → 28 pass. `extension/build.sh` re-run to
+refresh lib/ copies. Extension version bumped to 0.7.0.

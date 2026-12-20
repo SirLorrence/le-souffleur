@@ -5,20 +5,11 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>le souffleur</title>
   <link rel="stylesheet" href="lib/styles.css">
-  <style>
-    html, body { width: 100%; min-width: 280px; max-width: 480px; margin: 0; }
-    body { box-sizing: border-box; }
-    .hl-opt { font-size: 12px; display: inline-flex; gap: 4px; align-items: center; }
-    .link-btn { background: none; border: none; color: inherit; text-decoration: underline; cursor: pointer; font-size: 12px; }
-  </style>
 </head>
 <body>
   <section id="start" class="start">
     <h1>le souffleur</h1>
-    <p class="tagline">It reads the current page to you while you follow along.</p>
-    <button id="load-inline-btn">&#9658; Read inline</button>
-    <label class="hl-opt"><input id="inline-hl-start" type="checkbox" checked> highlight</label>
-    <p class="alt"><button id="load-btn" class="link-btn">Clean page (backup)</button></p>
+    <p class="tagline">Preparing the clean reading view…</p>
     <p id="start-error" class="error" hidden></p>
   </section>
 
@@ -37,9 +28,6 @@
       </label>
       <span class="sep"></span>
       <select id="voice-select" title="Voice"></select>
-      <label id="inline-hl-wrap" class="hl-opt" hidden>
-        <input id="inline-hl-toggle" type="checkbox" checked> highlight
-      </label>
       <span id="section-label" class="section-label"></span>
     </header>
     <div class="scrubber"><div id="scrubber-fill" class="scrubber-fill"></div></div>
@@ -53,6 +41,6 @@
     <article id="content" class="content"></article>
   </main>
 
-  <script type="module" src="sidepanel.js"></script>
+  <script type="module" src="reader.js"></script>
 </body>
 </html>
