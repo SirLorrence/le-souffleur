@@ -1,0 +1,9 @@
+[package]
+name = "souffleur-shared"
+version = "0.1.0"
+edition = "2021"
+description = "Shared pure-Rust helpers for le souffleur (timing, loudness, WAV, arXiv) — native and wasm32"
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"

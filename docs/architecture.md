@@ -58,7 +58,7 @@ all.
 | `server/src/bin/souffleur-tray.rs` | Rust | The tray icon (StatusNotifierItem via ksni). Voice/speed menu, enable toggle, buffering indicator. |
 | `server/src/config.rs` | Rust | Shared `~/.config/souffleur/config.toml` (`voice_id`, `speed`, `enabled`) for the CLI, daemon and tray. |
 | `server/src/state.rs` | Rust | The ephemeral `$XDG_RUNTIME_DIR/souffleur-speak.state` file (`buffering` / `speaking` / absent) shared between daemon and tray. |
-| `crates/souffleur-extract/`, `wasm/` | Rust | The extraction pipeline, native crate plus a wasm-pack wrapper. The vendored build lives in `frontend/vendor/souffleur-wasm/`. |
+| `crates/souffleur-extract/`, `crates/souffleur-shared/`, `wasm/` | Rust | `souffleur-extract` is the extraction pipeline; `souffleur-shared` holds the helpers used by both sides (syllable-weighted timing, loudness normalisation, PCM16 WAV encoding, arXiv URL rewriting, token→word mapping). Both compile to wasm via the `wasm/` wasm-pack wrapper. The vendored build lives in `frontend/vendor/souffleur-wasm/`. |
 
 ## How a page becomes speech
 
@@ -88,8 +88,11 @@ There are two read modes in the extension:
 - **Clean page** (the read mode): the pill's page button snapshots the tab's
   HTML into `chrome.storage.session` and opens `extension/reader.html` in a
   new tab. The reader extracts the article client-side with the vendored WASM
-  build (`frontend/vendor/souffleur-wasm/`, via `frontend/js/extract-wasm.js`)
-  and renders it with the same reader the web app uses.
+  build (`frontend/vendor/souffleur-wasm/`, via `frontend/js/wasm.js` and
+  `frontend/js/extract-wasm.js`) and renders it with the same reader the web
+  app uses. When the server is unreachable the web app falls back the same
+  way; arXiv abs/pdf URLs are fetched directly from arxiv.org (CORS `*`),
+  other hosts still need the server.
 - **Inline** (the pill / the right-click menu): the content script
   (`extension/content.js`) builds a sentence map straight from the live DOM
   (`Intl.Segmenter`, no server round-trip) and paints the current sentence and

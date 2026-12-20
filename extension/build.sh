@@ -10,10 +10,11 @@ mkdir -p "$LIB_DIR/tts"
 cp "$ROOT/frontend/js/api.js" "$LIB_DIR/"
 cp "$ROOT/frontend/js/server-launcher.js" "$LIB_DIR/"
 cp "$ROOT/frontend/js/extract-wasm.js" "$LIB_DIR/"
-# extract-wasm.js imports ../vendor/... which is correct for frontend/js/
+cp "$ROOT/frontend/js/wasm.js" "$LIB_DIR/"
+# wasm.js imports ../vendor/... which is correct for frontend/js/
 # (resolves to frontend/vendor/) but resolves to extension/vendor/ (missing)
 # for the lib copy. Point the extension copy at lib/vendor/ instead.
-sed -i 's#"\.\./vendor/souffleur-wasm/#"./vendor/souffleur-wasm/#' "$LIB_DIR/extract-wasm.js"
+sed -i 's#"\.\./vendor/souffleur-wasm/#"./vendor/souffleur-wasm/#' "$LIB_DIR/wasm.js"
 cp "$ROOT/frontend/js/reader.js" "$LIB_DIR/"
 cp "$ROOT/frontend/js/sync.js" "$LIB_DIR/"
 cp "$ROOT/frontend/js/player.js" "$LIB_DIR/"

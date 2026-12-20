@@ -1,5 +1,6 @@
 // tts/audio-engine.js — shared base for engines that return playable audio.
 import { proportionalSchedule } from "./timing.js";
+import { initWasm } from "../wasm.js";
 
 export class AudioEngine {
   constructor() {
@@ -33,6 +34,7 @@ export class AudioEngine {
   }
 
   async speak(sentence, opts) {
+    await initWasm(); // proportionalSchedule needs the shared wasm build
     this._opts = opts;
     const key = this.cacheKey(sentence, opts.voiceId);
     let entry = this._cache.get(key);

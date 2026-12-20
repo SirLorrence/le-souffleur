@@ -1,4 +1,10 @@
 // tts/timing.js — pure timing helpers (no DOM). Tested by frontend/test/timing.test.js.
+//
+// The proportional schedule lives in the shared wasm build (crates/souffleur-shared,
+// syllable-weighted — the same schedule the server uses when an engine cannot
+// report per-word timings). Call `initWasm()` once at startup (app.js does);
+// `proportionalSchedule` throws if called before it resolves.
+import { wasmModule } from "../wasm.js";
 
 /** Character offsets of every whitespace-separated word in `text`. */
 export function wordStarts(text) {
@@ -32,27 +38,20 @@ export function splitWords(text) {
 }
 
 /**
- * Spread `durationSec` across `words` by character length, with extra dwell
- * after punctuation. Used when an engine gives no timing data.
+ * Spread `durationSec` across `words` by syllable weight (shared wasm
+ * implementation, identical to the server's fallback schedule). Requires a
+ * prior `await initWasm()`.
  * @param {string[]} words
  * @param {number} durationSec
  * @returns {{start:number,end:number}[]}
  */
 export function proportionalSchedule(words, durationSec) {
   if (words.length === 0) return [];
-  const weights = words.map((w) => {
-    let weight = Math.max(w.replace(/[^\p{L}\p{N}]/gu, "").length, 1);
-    if (/[,;:]$/.test(w)) weight += 2;
-    if (/[.!?]["')\]]?$/.test(w)) weight += 4;
-    return weight;
-  });
-  const total = weights.reduce((a, b) => a + b, 0);
-  let t = 0;
-  return weights.map((weight) => {
-    const slot = { start: t, end: t + (weight / total) * durationSec };
-    t = slot.end;
-    return slot;
-  });
+  const mod = wasmModule();
+  const json = mod.syllable_schedule(words.join(" "), durationSec);
+  const parsed = JSON.parse(json);
+  if (!parsed) return [];
+  return parsed.map(([start, end]) => ({ start, end }));
 }
 
 /**

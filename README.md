@@ -297,9 +297,10 @@ node --test 'frontend/test/**/*.test.js'
 ### WASM build
 
 The article-extraction pipeline (readability plus sentence segmentation) lives
-in `crates/souffleur-extract`. It compiles to WebAssembly, so the browser can
-turn HTML into the reader `{title, language, segments, outline}` JSON with no
-server. Build the module with
+in `crates/souffleur-extract`; the shared timing/loudness/WAV/arXiv helpers the
+server and the browser both use live in `crates/souffleur-shared`. Both compile
+to WebAssembly, so the browser can turn HTML into the reader
+`{title, language, segments, outline}` JSON with no server. Build the module with
 [wasm-pack](https://rustwasm.github.io/wasm-pack/):
 
 ```bash
@@ -310,16 +311,23 @@ wasm-pack build --target nodejs --release       # for node
 node test/smoke.mjs                              # smoke test (after the nodejs build)
 ```
 
-The module exports `extract_html(html, sourceUrl)` and `extract_text(text)`.
-It returns the same JSON as the server `POST /extract` endpoint.
+The module exports `extract_html(html, sourceUrl)` and `extract_text(text)`
+(the same JSON as the server `POST /extract` endpoint), plus
+`syllable_schedule`, `split_words`, `word_map`, `word_spans_to_timings`,
+`normalize_loudness`, `encode_pcm16_wav`, `arxiv_html_url` and
+`arxiv_candidates` for the shared server/browser helpers.
 
 `wasm/build.sh` rebuilds the crate and vendors the output into
 `frontend/vendor/souffleur-wasm/`. `extension/build.sh` copies it into the
-extension. The frontend loads it through `frontend/js/extract-wasm.js`
-(`extractLocal`): the extension extracts the article client-side, and the web
-app falls back to it when the server is unreachable (text/HTML input only;
-fetching a URL still needs the server). The vendored build is committed, so
-you only need wasm-pack when extraction itself changes.
+extension. The frontend loads it through `frontend/js/wasm.js` (`initWasm`); extraction
+goes through `frontend/js/extract-wasm.js` (`extractLocal`), and the reader's
+fallback highlight schedule uses the same syllable-weighted `syllable_schedule`
+as the server (previously the browser had a separate, character-count-based
+fallback). The web app falls back to it when the server is unreachable: pasted
+text/HTML is extracted client-side, and arXiv abs/pdf URLs are fetched directly
+from arxiv.org (it sends `Access-Control-Allow-Origin: *`); other hosts still
+need the server. The vendored build is committed, so you only need wasm-pack
+when extraction or the shared helpers change.
 
 ## Credits
 
