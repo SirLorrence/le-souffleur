@@ -4,7 +4,7 @@
 //! Loads `~/.cache/le-souffleur/kokoro-v1.0.onnx`, reads the `af_heart` voice
 //! from `voices-v1.0.bin` (a numpy .npz zip), hand-tokenizes a fixed phoneme
 //! string through `server/assets/kokoro_vocab.json`, runs ONE inference, and
-//! writes `/tmp/spike-kokoro.wav` (PCM 16-bit mono 24 kHz) with `hound`.
+//! writes `/tmp/spike-kokoro.wav` (PCM 16-bit mono 24 kHz).
 //!
 //! Input contract (plan fact sheet, confirmed against kokoro-onnx 0.6.1):
 //!   tokens int64  [1, seq]  where seq = [0] + token_ids + [0]
@@ -92,16 +92,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let samples: Vec<f32> = audio_view.iter().copied().collect();
     eprintln!("inference: {:.2?} -> {} samples ({:.2}s @ 24 kHz)", infer, samples.len(), samples.len() as f64 / 24000.0);
 
-    // --- WAV out ----------------------------------------------------------------------------
+    // --- WAV out ------------------------------------------------------------------------------------
     let out_path = "/tmp/spike-kokoro.wav";
-    let spec = hound::WavSpec {
-        channels: 1,
-        sample_rate: 24000,
-        sample_format: hound::SampleFormat::Int,
-        bits_per_sample: 16,
-    };
-    let mut writer = hound::WavWriter::create(out_path, spec)?;
-
     let mut peak = 0.0f32;
     let mut sum_sq = 0.0f64;
     let mut clipped = 0usize;
@@ -111,13 +103,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             peak = a;
         }
         sum_sq += (*s as f64) * (*s as f64);
-        let c = s.clamp(-1.0, 1.0);
-        if c != *s {
+        if s.abs() > 1.0 {
             clipped += 1;
         }
-        writer.write_sample((c * i16::MAX as f32) as i16)?;
     }
-    writer.finalize()?;
+    std::fs::write(out_path, souffleur_shared::wav::encode_pcm16(&samples, 24000))?;
 
     let rms = (sum_sq / samples.len() as f64).sqrt();
     println!("wrote {} ({} bytes)", out_path, std::fs::metadata(out_path)?.len());

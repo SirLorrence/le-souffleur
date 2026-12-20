@@ -38,6 +38,25 @@ export async function extract({ url, text, html, source_url }) {
       const { extractLocal } = await import("./extract-wasm.js");
       return extractLocal({ text, html, source_url });
     }
+    // A bare arXiv URL can still work fully offline of the server: arxiv.org
+    // sends `Access-Control-Allow-Origin: *`, so the browser may fetch the
+    // HTML page itself and run it through the wasm extractor. (The ar5iv
+    // mirror does not send CORS headers, so the server keeps using it.)
+    if (url && typeof window !== "undefined") {
+      try {
+        const { initWasm } = await import("./wasm.js");
+        const wasm = await initWasm();
+        const arxivUrl = wasm.arxiv_html_url(url);
+        if (arxivUrl) {
+          const resp = await fetch(arxivUrl);
+          if (resp.ok) {
+            const htmlText = await resp.text();
+            const { extractLocal } = await import("./extract-wasm.js");
+            return extractLocal({ html: htmlText, source_url: arxivUrl });
+          }
+        }
+      } catch (_) { /* fall through to the original error */ }
+    }
     throw err;
   }
 }

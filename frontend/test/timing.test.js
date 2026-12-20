@@ -1,8 +1,13 @@
-import { test } from "node:test";
+import { test, before } from "node:test";
 import assert from "node:assert/strict";
+import { initWasm } from "../js/wasm.js";
 import {
   wordStarts, wordIndexAtChar, proportionalSchedule, sanitizeTimings, splitWords,
 } from "../js/tts/timing.js";
+
+before(async () => {
+  await initWasm();
+});
 
 test("wordStarts returns char offsets", () => {
   assert.deepEqual(wordStarts("one two three"), [0, 4, 8]);

@@ -5,6 +5,7 @@
 // SOUFFLEUR_ORT_URL, onnxruntime is pointed at the vendored JSEP wasm files
 // instead of the CDN default.
 import { AudioEngine } from "./audio-engine.js";
+import { initWasm } from "../wasm.js";
 
 const MODEL_ID = "onnx-community/Kokoro-82M-v1.0-ONNX";
 const VOICES = [
@@ -67,7 +68,13 @@ export class KokoroBrowserEngine extends AudioEngine {
   async load(sentence, voiceId) {
     const tts = await this._model();
     const audio = await tts.generate(sentence.text, { voice: voiceId });
-    const blob = audio.toBlob();   // transformers.js RawAudio -> WAV Blob
+    // Match the server pipeline: normalise to -20 dBFS RMS before playback,
+    // then encode PCM16 WAV via the shared wasm build.
+    const wasm = await initWasm();
+    const raw = audio?.audio instanceof Float32Array ? audio.audio : Float32Array.from(audio?.audio ?? []);
+    const samples = wasm.normalize_loudness(raw);
+    const bytes = wasm.encode_pcm16_wav(samples, audio.sampling_rate || 24000);
+    const blob = new Blob([bytes], { type: "audio/wav" });
     return { url: URL.createObjectURL(blob), timings: null };
   }
 }

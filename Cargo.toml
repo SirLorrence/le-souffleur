@@ -1,3 +1,3 @@
 [workspace]
-members = ["server", "crates/souffleur-extract", "wasm"]
+members = ["server", "crates/souffleur-extract", "crates/souffleur-shared", "wasm"]
 resolver = "2"

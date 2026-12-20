@@ -268,15 +268,10 @@ async fn rust_synthesize(text: &str, voice_id: &str, speed: f32) -> Response {
         tokio::task::spawn_blocking(move || tts::synthesize(&text, &voice_id, speed)).await;
 
     match result {
-        Ok(Ok((samples, sample_rate))) => match tts::wav::encode_pcm16(&samples, sample_rate) {
-            Ok(bytes) => (StatusCode::OK, [(header::CONTENT_TYPE, "audio/wav")], bytes)
-                .into_response(),
-            Err(e) => (
-                StatusCode::INTERNAL_SERVER_ERROR,
-                Json(json!({ "detail": format!("WAV encoding failed: {e}") })),
-            )
-                .into_response(),
-        },
+        Ok(Ok((samples, sample_rate))) => {
+            let bytes = souffleur_shared::wav::encode_pcm16(&samples, sample_rate);
+            (StatusCode::OK, [(header::CONTENT_TYPE, "audio/wav")], bytes).into_response()
+        }
         Ok(Err(e)) => {
             let status = match e {
                 tts::TtsError::Engine(_) => StatusCode::BAD_GATEWAY,
@@ -320,27 +315,19 @@ async fn post_synthesize_timing(Json(body): Json<SynthBody>) -> Response {
 
     match result {
         Ok(Ok((samples, sample_rate, timings))) => {
-            match tts::wav::encode_pcm16(&samples, sample_rate) {
-                Ok(bytes) => {
-                    let audio = base64::engine::general_purpose::STANDARD.encode(&bytes);
-                    let timings_json = timings
-                        .map(|ts| {
-                            serde_json::Value::Array(
-                                ts.into_iter()
-                                    .map(|(start, end)| json!({ "start": start, "end": end }))
-                                    .collect(),
-                            )
-                        })
-                        .unwrap_or(serde_json::Value::Null);
-                    (StatusCode::OK, Json(json!({ "audio": audio, "timings": timings_json })))
-                        .into_response()
-                }
-                Err(e) => (
-                    StatusCode::INTERNAL_SERVER_ERROR,
-                    Json(json!({ "detail": format!("WAV encoding failed: {e}") })),
-                )
-                    .into_response(),
-            }
+            let bytes = souffleur_shared::wav::encode_pcm16(&samples, sample_rate);
+            let audio = base64::engine::general_purpose::STANDARD.encode(&bytes);
+            let timings_json = timings
+                .map(|ts| {
+                    serde_json::Value::Array(
+                        ts.into_iter()
+                            .map(|(start, end)| json!({ "start": start, "end": end }))
+                            .collect(),
+                    )
+                })
+                .unwrap_or(serde_json::Value::Null);
+            (StatusCode::OK, Json(json!({ "audio": audio, "timings": timings_json })))
+                .into_response()
         }
         Ok(Err(e)) => {
             let status = match e {

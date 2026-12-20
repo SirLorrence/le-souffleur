@@ -1125,12 +1125,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "hound"
-version = "3.5.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "62adaabb884c94955b19907d60019f4e145d091c75345379e70d1ee696f7854f"
-
-[[package]]
 name = "html-escape"
 version = "0.2.15"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2760,7 +2754,6 @@ dependencies = [
  "base64 0.22.1",
  "dialoguer",
  "espeak-rs",
- "hound",
  "ksni",
  "libc",
  "misaki-rs",
@@ -2771,6 +2764,7 @@ dependencies = [
  "serde",
  "serde_json",
  "souffleur-extract",
+ "souffleur-shared",
  "tokio",
  "toml",
  "tower-http 0.5.2",
@@ -2778,10 +2772,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "souffleur-shared"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "souffleur-wasm"
 version = "0.1.0"
 dependencies = [
+ "serde",
+ "serde_json",
  "souffleur-extract",
+ "souffleur-shared",
  "wasm-bindgen",
 ]
 

@@ -5,6 +5,7 @@ import { Highlighter } from "./sync.js";
 import { wireControls, clampSpeed } from "./controls.js";
 import { buildEngines, voiceOptions, parseVoiceValue } from "./tts/engines.js";
 import { startRemoteSync, pushRemoteConfig, persistPillSpeed, persistPillVoice, configVoiceToValue, valueToConfigVoice } from "./remote-config.js";
+import { initWasm } from "./wasm.js";
 
 const $ = (id) => document.getElementById(id);
 let active = null;
@@ -13,6 +14,7 @@ let remoteSync = null;
 export async function startReader({ segments, outline }) {
   if (active) { try { active.player.stop(); } catch (_) {} }
   if (remoteSync) { remoteSync.stop(); remoteSync = null; }
+  await initWasm(); // shared timing/loudness helpers; also used by engines
 
   $("start").hidden = true;
   $("reader").hidden = false;
