@@ -425,3 +425,21 @@ next to the other frontend/js copies. The module's relative import
   (com.brave.Browser / com.google.Chrome / org.chromium.Chromium, verified installed).
   Detached (setsid, stdio null) via shared spawn_detached helper; falls back to a
   printed note if nothing is found. Verified end-to-end: opened in brave.
+
+## 2026-12-20 — tray ↔ extension voice/speed sync
+The tray/CLI own `~/.config/souffleur/config.toml`; the browser kept speed in
+`chrome.storage.local["pill.speed"]` and voice in `localStorage["souffleur.voice"]`
+/ `pill.voice` — the two never met. Now the server re-exposes the config file as
+`GET/POST /config` (merge on write, validates speed 0.25–4.0, unknown voice ids
+allowed). The shared frontend module `remote-config.js` maps between the file's
+voice id (`af_heart`, `kitten:<id>`) and the UI value (`kokoro-server:af_heart`,
+`kitten:<id>`); Web Speech / in-browser Kokoro voices have no server counterpart
+and are never pushed — a browser-only selection is left alone by the sync
+(explicit choice wins over the shared file). Direction: browser-side changes POST
+(panel slider debounced 250 ms; voice select on change; pill via offscreen);
+both panel and inline session poll `/config` every 2 s and apply tray changes
+(never while the control is focused); the offscreen pill player also polls while
+a session exists and applies speed to the live player (voice applies from the
+next sentence); the tray re-reads config.toml every 200 ms as before. Trade-off:
+sync rides the HTTP API — if the server is down, both sides keep their local
+state and silently re-sync on the next poll.

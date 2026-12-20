@@ -63,6 +63,38 @@ pub fn config_path() -> PathBuf {
     base.join("souffleur").join("config.toml")
 }
 
+/// Partial update of the user's `voice_id` / `speed` from the HTTP API.
+/// Anything not present in the patch is left untouched.
+#[derive(Deserialize, Default)]
+pub struct ConfigPatch {
+    pub voice_id: Option<String>,
+    pub speed: Option<f32>,
+}
+
+/// Merge a patch into `cfg`, validating as we go. Returns the updated config.
+/// Voice ids are trimmed, must be non-empty and at most 200 chars (the engines
+/// resolve them at synthesis time; an unknown id is not an error here). Speed
+/// must be finite and within [0.25, 4.0].
+pub fn apply_patch(cfg: &mut Config, patch: ConfigPatch) -> Result<(), String> {
+    if let Some(v) = patch.voice_id {
+        let v = v.trim().to_string();
+        if v.is_empty() {
+            return Err("voice_id must not be empty".into());
+        }
+        if v.len() > 200 {
+            return Err("voice_id is too long (max 200 chars)".into());
+        }
+        cfg.voice_id = v;
+    }
+    if let Some(s) = patch.speed {
+        if !s.is_finite() || !(0.25..=4.0).contains(&s) {
+            return Err("speed must be a finite number between 0.25 and 4.0".into());
+        }
+        cfg.speed = s;
+    }
+    Ok(())
+}
+
 pub fn load() -> Config {
     match fs::read_to_string(config_path()) {
         Ok(s) => toml::from_str(&s).unwrap_or_else(|e| {
@@ -102,6 +134,30 @@ mod tests {
             let back: Config = toml::from_str(&text).unwrap();
             assert_eq!(back.device, device);
         }
+    }
+
+    #[test]
+    fn apply_patch_updates_only_given_fields() {
+        let mut cfg = Config::default();
+        apply_patch(&mut cfg, ConfigPatch { voice_id: Some("  kitten:eleanor-en ".into()), speed: None }).unwrap();
+        assert_eq!(cfg.voice_id, "kitten:eleanor-en");
+        assert_eq!(cfg.speed, 1.0);
+        apply_patch(&mut cfg, ConfigPatch { voice_id: None, speed: Some(1.5) }).unwrap();
+        assert_eq!(cfg.voice_id, "kitten:eleanor-en");
+        assert_eq!(cfg.speed, 1.5);
+    }
+
+    #[test]
+    fn apply_patch_rejects_bad_input() {
+        let mut cfg = Config::default();
+        assert!(apply_patch(&mut cfg, ConfigPatch { voice_id: Some("   ".into()), speed: None }).is_err());
+        assert!(apply_patch(&mut cfg, ConfigPatch { voice_id: Some("x".repeat(201)), speed: None }).is_err());
+        assert!(apply_patch(&mut cfg, ConfigPatch { voice_id: None, speed: Some(0.0) }).is_err());
+        assert!(apply_patch(&mut cfg, ConfigPatch { voice_id: None, speed: Some(f32::NAN) }).is_err());
+        assert!(apply_patch(&mut cfg, ConfigPatch { voice_id: None, speed: Some(f32::INFINITY) }).is_err());
+        assert!(apply_patch(&mut cfg, ConfigPatch { voice_id: None, speed: Some(4.01) }).is_err());
+        assert_eq!(cfg.voice_id, "af_heart"); // untouched on error
+        assert_eq!(cfg.speed, 1.0);
     }
 
     #[test]

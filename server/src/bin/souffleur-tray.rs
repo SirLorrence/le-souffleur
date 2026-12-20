@@ -255,20 +255,30 @@ async fn main() {
         let initial = config::load();
         let mut last_enabled = initial.enabled;
         let mut last_device = initial.device;
+        let mut last_voice = initial.voice_id;
+        let mut last_speed = initial.speed;
         loop {
             tokio::time::sleep(std::time::Duration::from_millis(200)).await;
             let cur = current_state();
             let fresh = config::load();
             let en = fresh.enabled;
             let device = fresh.device;
-            if cur != last || en != last_enabled || device != last_device {
+            let voice = fresh.voice_id;
+            let speed = fresh.speed;
+            if cur != last || en != last_enabled || device != last_device
+                || voice != last_voice || (speed - last_speed).abs() > 0.001
+            {
                 last = cur;
                 last_enabled = en;
                 last_device = device;
+                last_voice = voice.clone();
+                last_speed = speed;
                 h.update(|t: &mut SouffleurTray| {
                     t.state = cur;
                     t.cfg.enabled = en;
                     t.cfg.device = device;
+                    t.cfg.voice_id = voice;
+                    t.cfg.speed = speed;
                 })
                 .await;
             }

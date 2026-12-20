@@ -54,6 +54,45 @@ async fn get_voices() -> Json<Vec<Voice>> {
     Json(voices())
 }
 
+/// Shared user preferences (voice + speed), stored in
+/// ~/.config/souffleur/config.toml — the same file the tray widget and the
+/// CLI edit. The extension reads and writes these so all three stay in sync.
+fn config_json(cfg: &config::Config) -> serde_json::Value {
+    json!({
+        "voice_id": cfg.voice_id,
+        "speed": cfg.speed,
+        "enabled": cfg.enabled,
+        "device": cfg.device.as_str(),
+    })
+}
+
+async fn get_config() -> Json<serde_json::Value> {
+    Json(config_json(&config::load()))
+}
+
+// Serialize read-modify-write so concurrent POSTs can't lose a field. The
+// critical section is tiny (one small file); a std Mutex is fine here.
+static CONFIG_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+async fn post_config(Json(body): Json<config::ConfigPatch>) -> Response {
+    let _guard = CONFIG_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let mut cfg = config::load();
+    match config::apply_patch(&mut cfg, body) {
+        Ok(()) => {}
+        Err(msg) => {
+            return (StatusCode::UNPROCESSABLE_ENTITY, Json(json!({ "detail": msg }))).into_response()
+        }
+    }
+    match config::save(&cfg) {
+        Ok(()) => Json(config_json(&cfg)).into_response(),
+        Err(e) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({ "detail": format!("Could not save config: {e}") })),
+        )
+            .into_response(),
+    }
+}
+
 #[derive(Serialize)]
 struct ProviderVoice {
     id: String,
@@ -331,6 +370,7 @@ async fn main() {
 
     let app = Router::new()
         .route("/voices", get(get_voices))
+        .route("/config", get(get_config).post(post_config))
         .route("/kitten/voices", get(get_kitten_voices))
         .route("/tts/providers", get(get_providers))
         .route("/extract", post(post_extract))
