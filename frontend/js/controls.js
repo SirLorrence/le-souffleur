@@ -1,7 +1,7 @@
 // Wires the top-bar controls and keyboard shortcuts to the player.
 // Speed is shared with the pill via chrome.storage.local key "pill.speed".
 const SPEED_MIN = 0.5;
-const SPEED_MAX = 4.5;
+const SPEED_MAX = 2.0;
 const SPEED_DEFAULT = 1;
 
 // Clamp to the slider range; anything unusable falls back to 1.0×.

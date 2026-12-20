@@ -147,8 +147,9 @@ engines") landed mid-run. Neither is part of P3; the P3 commit contains only
 - `server/src/main.rs`: removed the `legacy_tts` flag, the `SOUFFLEUR_TTS_URL`
   and `SOUFFLEUR_TTS_LEGACY` env reads, `proxy_extract`, and every legacy
   branch in /extract, /synthesize, /speak. The in-process path is the only
-  path. `reqwest::Client` stays: arxiv.rs and the ElevenLabs proxy still use
-  it.
+  path. `reqwest::Client` stays: arxiv.rs (and, at the time, the then-removed
+  ElevenLabs proxy) used it. (2026-12: the ElevenLabs proxy and engine have
+  been removed entirely; reqwest is now used only by arxiv.rs.)
 - `dev.sh` now starts only the Rust server. `.gitignore`: dropped the Python
   lines (`backend/.venv/`, `__pycache__/`, `*.pyc`, `.pytest_cache/`).
 - README.md, docs/architecture.md rewritten; docs/DAEMON.md sidecar wording
@@ -310,3 +311,31 @@ deviation (supervisor, 2026-12-17): added
 next to the other frontend/js copies. The module's relative import
 `../vendor/souffleur-wasm/souffleur_wasm.js` then resolves to the already-copied
 `extension/lib/vendor/`.
+
+## Highlight sync / speed cap 2x / ElevenLabs removal (2026-12-19)
+
+- New endpoint `POST /synthesize-timing` (server/src/main.rs): base64 WAV plus
+  per-word timings. `/synthesize` is unchanged (souffleur-speak/tray still use
+  it). The web client falls back to it only when the new route is missing
+  (404/405).
+- Kitten timings are real: the graph emits one duration per graph token
+  (frame = `[0] + ids + [END, 0]`, so `ids.len() + 3` durations; 1 unit = 600
+  samples at 24 kHz). Spans map back onto words via runs of the space token
+  (id 16) in the id stream; a boundary count mismatch makes the server return
+  `timings: null` rather than a wrong schedule.
+- Gotcha: espeak drops the space that follows clause punctuation it emits
+  (e.g. `"mˈɔ̃d.səsˌi"`), which merges words and silently destroyed word-boundary
+  counting. `phonemize` now splits the text at clause punctuation and
+  phonemizes each clause separately, rejoining with single spaces. Do not
+  "simplify" this back to one espeak call.
+- Kokoro has no per-token durations in its ONNX graph; it gets a
+  syllable-weighted schedule with punctuation dwell (`syllable_schedule` in
+  kokoro.rs). It is an approximation, not real alignment.
+- Client: engines call `/synthesize-timing` via `api.js synthesize()`;
+  `timing.js` validates the array (`sanitizeTimings`); `audio-engine.js`
+  drops the timings if the count doesn't match the sentence's word count and
+  falls back to `proportionalSchedule`. Word highlight now tracks real audio
+  time at any playback rate.
+- ElevenLabs is removed entirely (frontend engine, server proxy, provider
+  list, docs). Speed is capped at 2.0x everywhere (was 4.5x); CLI/tray were
+  already capped at 2.0.

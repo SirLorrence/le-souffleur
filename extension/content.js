@@ -159,7 +159,7 @@
 
   const PILL_HOST_ID = "souffleur-pill-host";
   const HOVER_HOST_ID = "souffleur-readfrom-host";
-  const PILL_SPEEDS = [0.5, 0.75, 1, 1.25, 1.5, 1.75, 2, 2.5, 3, 4, 4.5];
+  const PILL_SPEEDS = [0.5, 0.75, 1, 1.25, 1.5, 1.75, 2];
 
   // Next playback rate strictly above `cur`, wrapping to the first step at the
   // top. Comparison-based, not an index lookup: the panel can persist off-step
@@ -408,7 +408,7 @@
         const v = o && Number(o["pill.speed"]);
         if (pill && Number.isFinite(v) && v > 0 && pillState.speed === 1 && pillState.state === "idle") {
           // Clamp/round like offscreen loadPersisted so the label matches the session.
-          const cv = Math.round(Math.min(4.5, Math.max(0.5, v)) * 100) / 100;
+          const cv = Math.round(Math.min(2, Math.max(0.5, v)) * 100) / 100;
           pillState.speed = cv;
           pill.speedBtn.textContent = fmtSpeed(cv);
         }

@@ -1,3 +1,4 @@
+use base64::Engine as _;
 use std::env;
 
 use axum::{
@@ -23,7 +24,6 @@ mod tts;
 #[derive(Clone)]
 struct AppState {
     client: reqwest::Client,
-    elevenlabs_key: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -69,7 +69,7 @@ struct Provider {
     voices: Vec<ProviderVoice>,
 }
 
-async fn get_providers(State(st): State<AppState>) -> Json<Vec<Provider>> {
+async fn get_providers() -> Json<Vec<Provider>> {
     let kokoro_filter = tts::filter_allows("en");
     let mut out = vec![Provider {
         id: "kokoro-server",
@@ -86,9 +86,6 @@ async fn get_providers(State(st): State<AppState>) -> Json<Vec<Provider>> {
             .collect(),
     }];
 
-    if let Some(key) = &st.elevenlabs_key {
-        out.push(elevenlabs_provider(&st.client, key).await);
-    }
     out.push(kitten_provider().await);
     Json(out)
 }
@@ -113,41 +110,6 @@ async fn kitten_provider() -> Provider {
         local: true,
         voices,
     }
-}
-
-async fn elevenlabs_provider(client: &reqwest::Client, key: &str) -> Provider {
-    let mut p = Provider {
-        id: "elevenlabs",
-        label: "ElevenLabs (cloud)",
-        available: false,
-        local: false,
-        voices: vec![],
-    };
-    if let Ok(resp) = client
-        .get("https://api.elevenlabs.io/v1/voices")
-        .header("xi-api-key", key)
-        .send()
-        .await
-    {
-        if resp.status().is_success() {
-            if let Ok(v) = resp.json::<serde_json::Value>().await {
-                if let Some(arr) = v.get("voices").and_then(|x| x.as_array()) {
-                    p.voices = arr
-                        .iter()
-                        .filter_map(|x| {
-                            Some(ProviderVoice {
-                                id: x.get("voice_id")?.as_str()?.to_string(),
-                                name: x.get("name")?.as_str()?.to_string(),
-                                lang: String::new(),
-                            })
-                        })
-                        .collect();
-                    p.available = !p.voices.is_empty();
-                }
-            }
-        }
-    }
-    p
 }
 
 /// The Kitten voice list, served from the local model cache (P2).
@@ -291,47 +253,6 @@ async fn rust_synthesize(text: &str, voice_id: &str, speed: f32) -> Response {
 }
 
 #[derive(Deserialize)]
-struct ElevenLabsBody {
-    text: String,
-    voice_id: String,
-}
-
-async fn post_elevenlabs(State(st): State<AppState>, Json(body): Json<ElevenLabsBody>) -> Response {
-    let Some(key) = st.elevenlabs_key.clone() else {
-        return (
-            StatusCode::SERVICE_UNAVAILABLE,
-            Json(json!({ "detail": "ELEVENLABS_API_KEY not set" })),
-        )
-            .into_response();
-    };
-    let model = env::var("ELEVENLABS_MODEL_ID")
-        .unwrap_or_else(|_| "eleven_multilingual_v2".to_string());
-    let url = format!(
-        "https://api.elevenlabs.io/v1/text-to-speech/{}/with-timestamps",
-        body.voice_id
-    );
-    match st
-        .client
-        .post(&url)
-        .header("xi-api-key", key)
-        .json(&json!({ "text": body.text, "model_id": model }))
-        .send()
-        .await
-    {
-        Ok(resp) => {
-            let status = StatusCode::from_u16(resp.status().as_u16()).unwrap_or(StatusCode::BAD_GATEWAY);
-            let bytes = resp.bytes().await.unwrap_or_default();
-            (status, [(header::CONTENT_TYPE, "application/json")], bytes).into_response()
-        }
-        Err(_) => (
-            StatusCode::BAD_GATEWAY,
-            Json(json!({ "detail": "ElevenLabs unreachable" })),
-        )
-            .into_response(),
-    }
-}
-
-#[derive(Deserialize)]
 struct SpeakBody {
     text: String,
     #[serde(default = "default_voice")]
@@ -344,24 +265,73 @@ async fn post_speak(Json(body): Json<SpeakBody>) -> Response {
     rust_synthesize(&body.text, &body.voice_id, body.speed).await
 }
 
+/// Like `/synthesize`, but returns the WAV as base64 JSON together with
+/// per-word timings: `{"audio": "<base64 wav>", "timings": [{"start", "end"}]}`.
+/// Kitten reports real per-word timings derived from the model's per-token
+/// durations; Kokoro reports a syllable-weighted schedule. `timings` is null
+/// only when alignment is impossible, and the client then falls back to its
+/// proportional schedule.
+async fn post_synthesize_timing(Json(body): Json<SynthBody>) -> Response {
+    let text = body.text;
+    let voice_id = body.voice_id;
+    let speed = body.speed;
+    let result =
+        tokio::task::spawn_blocking(move || tts::synthesize_timed(&text, &voice_id, speed)).await;
+
+    match result {
+        Ok(Ok((samples, sample_rate, timings))) => {
+            match tts::wav::encode_pcm16(&samples, sample_rate) {
+                Ok(bytes) => {
+                    let audio = base64::engine::general_purpose::STANDARD.encode(&bytes);
+                    let timings_json = timings
+                        .map(|ts| {
+                            serde_json::Value::Array(
+                                ts.into_iter()
+                                    .map(|(start, end)| json!({ "start": start, "end": end }))
+                                    .collect(),
+                            )
+                        })
+                        .unwrap_or(serde_json::Value::Null);
+                    (StatusCode::OK, Json(json!({ "audio": audio, "timings": timings_json })))
+                        .into_response()
+                }
+                Err(e) => (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    Json(json!({ "detail": format!("WAV encoding failed: {e}") })),
+                )
+                    .into_response(),
+            }
+        }
+        Ok(Err(e)) => {
+            let status = match e {
+                tts::TtsError::Engine(_) => StatusCode::BAD_GATEWAY,
+                _ => StatusCode::UNPROCESSABLE_ENTITY,
+            };
+            (status, Json(json!({ "detail": e.to_string() }))).into_response()
+        }
+        Err(e) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({ "detail": format!("TTS task failed: {e}") })),
+        )
+            .into_response(),
+    }
+}
+
 #[tokio::main]
 async fn main() {
     let frontend_dir =
         env::var("SOUFFLEUR_FRONTEND").unwrap_or_else(|_| "../frontend".to_string());
     let port = env::var("SOUFFLEUR_PORT").unwrap_or_else(|_| "8000".to_string());
-    let elevenlabs_key = env::var("ELEVENLABS_API_KEY")
-        .ok()
-        .filter(|k| !k.trim().is_empty());
 
-    let state = AppState { client: reqwest::Client::new(), elevenlabs_key };
+    let state = AppState { client: reqwest::Client::new() };
 
     let app = Router::new()
         .route("/voices", get(get_voices))
         .route("/kitten/voices", get(get_kitten_voices))
         .route("/tts/providers", get(get_providers))
-        .route("/tts/elevenlabs", post(post_elevenlabs))
         .route("/extract", post(post_extract))
         .route("/synthesize", post(post_synthesize))
+        .route("/synthesize-timing", post(post_synthesize_timing))
         .route("/speak", post(post_speak))
         .fallback_service(ServeDir::new(&frontend_dir).append_index_html_on_directories(true))
         .with_state(state);

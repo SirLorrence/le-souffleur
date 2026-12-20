@@ -107,13 +107,27 @@ fn normalize_loudness(samples: &mut [f32]) -> f32 {
 /// Synthesize `text` with `voice_id`. Returns (samples in [-1.0, 1.0],
 /// sample rate in Hz). The audio is loudness-normalised.
 pub fn synthesize(text: &str, voice_id: &str, speed: f32) -> Result<(Vec<f32>, u32), TtsError> {
-    let (mut samples, sample_rate) = if voice_id.starts_with("kitten:") {
+    let (samples, sample_rate, _timings) = synthesize_timed(text, voice_id, speed)?;
+    Ok((samples, sample_rate))
+}
+
+/// Like [`synthesize`], but also returns per-word `(start, end)` timings in
+/// seconds when the engine can provide them. Kitten reports real timings from
+/// the model's per-token durations; Kokoro reports a syllable-weighted
+/// schedule; both may be `None`, in which case the client falls back to its
+/// approximate proportional schedule.
+pub fn synthesize_timed(
+    text: &str,
+    voice_id: &str,
+    speed: f32,
+) -> Result<(Vec<f32>, u32, Option<Vec<(f64, f64)>>), TtsError> {
+    let (mut samples, sample_rate, timings) = if voice_id.starts_with("kitten:") {
         kitten::synthesize(text, voice_id, speed)?
     } else {
         kokoro::synthesize(text, voice_id, speed)?
     };
     normalize_loudness(&mut samples);
-    Ok((samples, sample_rate))
+    Ok((samples, sample_rate, timings))
 }
 
 /// The language availability filter, shared by the Kokoro and Kitten engines.

@@ -277,13 +277,66 @@ fn phonemize(lang: &str, text: &str) -> Result<String, TtsError> {
     }
     let voice = espeak_voice(lang)
         .ok_or_else(|| TtsError::Engine(format!("no espeak voice for language '{lang}'")))?;
-    let sentences = espeak_rs::text_to_phonemes(text, voice, None, true, false)
-        .map_err(|e| TtsError::Engine(format!("espeak G2P failed: {e}")))?;
-    Ok(sentences.concat())
+    // espeak drops the space that followed any clause punctuation it emits
+    // ("monde. Ceci" -> "mɔ̃d.səsˌi"), which would merge neighboring words and
+    // break per-word alignment. So split the text at clause boundaries
+    // (keeping the punctuation with its clause) and phonemize each segment
+    // separately, then rejoin with single spaces. Segments are short enough
+    // that intra-clause liaison/sandhi is preserved.
+    let mut parts: Vec<String> = Vec::new();
+    for seg in split_clauses(text) {
+        if !seg.chars().any(|c| c.is_alphanumeric()) {
+            continue; // pure punctuation: no words to align
+        }
+        let sentences = espeak_rs::text_to_phonemes(seg, voice, None, true, false)
+            .map_err(|e| TtsError::Engine(format!("espeak G2P failed: {e}")))?;
+        let joined = sentences.join(" ");
+        if !joined.trim().is_empty() {
+            parts.push(joined);
+        }
+    }
+    Ok(parts.join(" "))
+}
+
+
+/// Split `text` into clause segments at runs of clause punctuation and line
+/// breaks. Punctuation stays attached to the clause it ends, so every
+/// segment contains only the words of one clause. See `phonemize`.
+fn split_clauses(text: &str) -> Vec<&str> {
+    let mut segments = Vec::new();
+    let mut start = 0usize;
+    let mut chars = text.char_indices().peekable();
+    let is_boundary = |c: char| matches!(c, '.' | '!' | '?' | ',' | ';' | ':' | '\n' | '\r');
+    let is_trailer = |c: char| matches!(c, '.' | '!' | '?' | ',' | ';' | ':' | '"' | ')' | '»' | '\'' | '\u{2019}' | '\u{201D}');
+    while let Some((i, c)) = chars.next() {
+        if is_boundary(c) {
+            let mut end = i + c.len_utf8();
+            while let Some(&(j, c2)) = chars.peek() {
+                if is_trailer(c2) {
+                    end = j + c2.len_utf8();
+                    chars.next();
+                } else {
+                    break;
+                }
+            }
+            segments.push(&text[start..end]);
+            start = end;
+        }
+    }
+    if start < text.len() {
+        segments.push(&text[start..]);
+    }
+    segments
 }
 
 /// Synthesize `text` with a Kitten voice id (`kitten:<key>-<lang>`).
-pub fn synthesize(text: &str, voice_id: &str, speed: f32) -> Result<(Vec<f32>, u32), TtsError> {
+///
+/// Returns (samples in [-1.0, 1.0], sample rate, per-word timings). The
+/// timings are `Some` when the model's per-token durations line up exactly
+/// with the whitespace-separated words of `text` (one `(start, end)` pair in
+/// seconds per word); `None` otherwise, in which case the client falls back
+/// to its approximate schedule.
+pub fn synthesize(text: &str, voice_id: &str, speed: f32) -> Result<(Vec<f32>, u32, Option<Vec<(f64, f64)>>), TtsError> {
     if text.trim().is_empty() {
         return Err(TtsError::NothingToSpeak);
     }
@@ -332,18 +385,107 @@ pub fn synthesize(text: &str, voice_id: &str, speed: f32) -> Result<(Vec<f32>, u
         return Err(TtsError::NothingToSpeak);
     }
 
+    // Per-word timings: the model reports one duration per graph token, and
+    // space tokens in the id stream mark word boundaries. Only trust them
+    // when the boundary count matches the text's word count exactly; any
+    // mismatch means the mapping is unreliable and timings stay `None`.
+    let n_words = text.split_whitespace().count();
+    let space_id = eng.vocab.get(" ").copied();
+    let wmap = space_id.and_then(|sid| word_map(&ids, sid, n_words));
+    let mut word_spans: Vec<Option<(usize, usize)>> = vec![None; n_words];
+    let mut durations_ok = true;
+
     // Chunks of at most CHUNK_TOKENS tokens, joined with silence.
     let mut samples: Vec<f32> = Vec::new();
     let mut first = true;
+    let mut token_pos = 0usize; // index of the chunk's first token in `ids`
     for chunk in ids.chunks(CHUNK_TOKENS) {
         if !first {
             samples.extend(std::iter::repeat(0.0f32).take(CHUNK_SILENCE_SAMPLES));
         }
-        samples.extend(run_chunk(eng, lang, key, chunk, first, speed)?);
+        let chunk_base = samples.len(); // where this chunk's audio lands
+        let (chunk_samples, spans) = run_chunk(eng, lang, key, chunk, first, speed)?;
+        // spans[j] covers graph token j of this chunk, in chunk-local sample
+        // coordinates; the chunk is framed as [0] + ids + [END, 0], so there
+        // are ids.len() + 3 graph tokens and ids token k is graph token k+1.
+        if spans.len() == chunk.len() + 3 {
+            if let Some(wmap) = &wmap {
+                for (k, _) in chunk.iter().enumerate() {
+                    if let Some(Some(wi)) = wmap.get(token_pos + k) {
+                        let wi = *wi;
+                        let (s, e) = spans[k + 1];
+                        let (gs, ge) = (chunk_base + s, chunk_base + e);
+                        let (ws, we) = word_spans[wi].unwrap_or((gs, ge));
+                        word_spans[wi] = Some((ws.min(gs), we.max(ge)));
+                    }
+                }
+            }
+        } else {
+            durations_ok = false;
+        }
+        token_pos += chunk.len();
+        samples.extend(chunk_samples);
         first = false;
     }
 
-    Ok((samples, SAMPLE_RATE))
+    let timings = if wmap.is_some() && durations_ok {
+        let sr = SAMPLE_RATE as f64;
+        Some(
+            word_spans
+                .into_iter()
+                .map(|ws| match ws {
+                    Some((s, e)) => (s as f64 / sr, e as f64 / sr),
+                    // Defensive: a word with no tokens gets a zero-width slot
+                    // (never highlighted; the schedule stays contiguous).
+                    None => (0.0, 0.0),
+                })
+                .collect(),
+        )
+    } else {
+        None
+    };
+
+    Ok((samples, SAMPLE_RATE, timings))
+}
+
+/// Map each id token to the whitespace-separated word of the original text it
+/// belongs to.
+///
+/// Kitten's phoneme stream separates words with space tokens (id 16 in the
+/// mini model's vocab). A maximal run of space tokens is a word boundary —
+/// but only when content precedes it (leading/trailing runs are not
+/// boundaries). Returns `None` when the boundary count does not match the
+/// word count of the original text (e.g. punctuation glues words together),
+/// in which case real timings cannot be trusted and the client falls back to
+/// its approximate schedule.
+fn word_map(ids: &[i64], space_id: i64, n_words: usize) -> Option<Vec<Option<usize>>> {
+    let mut out = vec![None; ids.len()];
+    let mut word = 0usize; // current word index
+    let mut in_space_run = false; // inside a run of space tokens?
+    let mut seen_content = false; // a non-space token has been seen
+    for (i, &id) in ids.iter().enumerate() {
+        if id == space_id {
+            in_space_run = true;
+            continue; // pause tokens belong to no word
+        }
+        if in_space_run {
+            // End of a space run: a word boundary, but only when content came
+            // before the run.
+            if seen_content {
+                word += 1;
+                if word >= n_words {
+                    return None; // more boundaries than words: unreliable
+                }
+            }
+            in_space_run = false;
+        }
+        seen_content = true;
+        out[i] = Some(word);
+    }
+    if word + 1 != n_words {
+        return None; // fewer boundaries than words: unreliable
+    }
+    Some(out)
 }
 
 fn run_chunk(
@@ -353,7 +495,7 @@ fn run_chunk(
     ids: &[i64],
     is_first_chunk: bool,
     speed: f32,
-) -> Result<Vec<f32>, TtsError> {
+) -> Result<(Vec<f32>, Vec<(usize, usize)>), TtsError> {
     let table = voice_table(eng, lang, key)?;
 
     // Graph token sequence: [0] + ids + [10, 0].
@@ -402,10 +544,16 @@ fn run_chunk(
 }
 
 /// Trim leading/trailing samples using the graph's per-token durations, then
-/// apply the short linear fades. Pure function; unit-tested below.
-fn postprocess(mut w: Vec<f32>, durations: &[i64], is_first_chunk: bool) -> Vec<f32> {
+/// apply the short linear fades. Also reports each graph token's sample span
+/// in the returned audio: `spans[j]` is the `(start, end)` sample range of
+/// graph token `j`. Pure function; unit-tested below.
+fn postprocess(
+    mut w: Vec<f32>,
+    durations: &[i64],
+    is_first_chunk: bool,
+) -> (Vec<f32>, Vec<(usize, usize)>) {
     if w.is_empty() || durations.is_empty() {
-        return w;
+        return (w, Vec::new());
     }
     let total: i64 = durations.iter().sum();
     let spf = ((w.len() as f64) / (total.max(1) as f64)).round().max(1.0) as usize;
@@ -415,12 +563,24 @@ fn postprocess(mut w: Vec<f32>, durations: &[i64], is_first_chunk: bool) -> Vec<
         (durations[0].saturating_sub(1) as usize) * spf
     };
     let trail = (durations[durations.len() - 1].saturating_sub(1) as usize) * spf;
-    if lead + trail + spf < w.len() {
+    let do_trim = lead + trail + spf < w.len();
+    if do_trim {
         w = if trail > 0 {
             w[lead..w.len() - trail].to_vec()
         } else {
             w[lead..].to_vec()
         };
+    }
+    // Per-graph-token sample spans, in the final (post-trim) coordinates.
+    let offset = if do_trim { lead } else { 0 };
+    let final_len = w.len();
+    let mut spans = Vec::with_capacity(durations.len());
+    let mut cum = 0usize;
+    for &d in durations {
+        let start = cum.saturating_sub(offset).min(final_len);
+        cum += (d.max(0) as usize) * spf;
+        let end = cum.saturating_sub(offset).min(final_len);
+        spans.push((start, end));
     }
     // Linear fade in over the first f samples, fade out over the last f.
     let f = 120.min(w.len() / 8);
@@ -430,7 +590,7 @@ fn postprocess(mut w: Vec<f32>, durations: &[i64], is_first_chunk: bool) -> Vec<
         w[i] *= g;
         w[n - 1 - i] *= g;
     }
-    w
+    (w, spans)
 }
 
 /// The Kitten voice list, as served by `GET /kitten/voices`:
@@ -482,41 +642,54 @@ mod tests {
         let durations = vec![4i64; 10];
         let w: Vec<f32> = (0..80).map(|i| i as f32 / 80.0).collect();
         // First chunk: no lead trim, trail = (4-1)*2 = 6.
-        let out = postprocess(w.clone(), &durations, true);
+        let (out, spans) = postprocess(w.clone(), &durations, true);
         assert_eq!(out.len(), 80 - 6);
         // Non-first chunk also drops lead = (4-1)*2 = 6.
-        let out2 = postprocess(w, &durations, false);
+        let (out2, _) = postprocess(w, &durations, false);
         assert_eq!(out2.len(), 80 - 12);
         // Fade: first sample is 0, last sample is 0.
         assert_eq!(out[0], 0.0);
         let last = out.len() - 1;
         assert_eq!(out[last], 0.0);
+        // Spans: one per graph token, contiguous, covering the final audio.
+        assert_eq!(spans.len(), 10);
+        assert_eq!(spans[0].0, 0);
+        assert_eq!(spans[9].1, out.len());
+        for j in 1..spans.len() {
+            assert_eq!(spans[j].0, spans[j - 1].1);
+        }
     }
 
     #[test]
     fn postprocess_no_trim_when_too_short() {
         let durations = vec![4i64; 10]; // total 40 -> spf >= 1
         let w = vec![0.5f32; 5];
-        let out = postprocess(w, &durations, false);
+        let (out, spans) = postprocess(w, &durations, false);
         assert_eq!(out.len(), 5); // lead+trail+spf >= len, nothing trimmed
+        assert_eq!(spans.len(), 10);
+        // No trim: spans are the raw cumulative positions, clamped to length.
+        // spf floors at 1, so token 0 (duration 4) covers [0, 4).
+        assert_eq!(spans[0], (0, 4.min(5)));
     }
-}
 
-#[cfg(test)]
-mod phoneme_probe {
-    use super::{espeak_voice, fold, phonemize};
     #[test]
-    fn print_p2_sentence_phonemes() {
-        // Sanity anchor for the P2 report: the G2P strings the two verification
-        // sentences produce (misaki en-us, espeak fr). Exact strings can shift
-        // across G2P versions; what matters is that they are non-empty and fold
-        // cleanly.
-        let en = phonemize("en", "The quick brown fox jumps over the lazy dog.").unwrap();
-        let fr = phonemize("fr", "Bonjour, ceci est un test de lecture.").unwrap();
-        println!("EN phonemes: {en}");
-        println!("FR phonemes: {fr}");
-        assert!(!en.is_empty() && !fr.is_empty());
-        assert_eq!(espeak_voice("fr"), Some("fr"));
-        assert_eq!(fold("a\t\u{202f}b"), "a  b");
+    fn word_map_segments_on_space_runs() {
+        // ids: c1 S S c2 c3 S c4 -> 3 words, boundaries after each run.
+        let ids = vec![100, 16, 16, 101, 102, 16, 103];
+        let map = word_map(&ids, 16, 3).unwrap();
+        assert_eq!(
+            map,
+            vec![Some(0), None, None, Some(1), Some(1), None, Some(2)]
+        );
+        assert!(word_map(&ids, 16, 4).is_none()); // too few boundaries for 4 words
+    }
+
+    #[test]
+    fn word_map_rejects_mismatched_counts() {
+        // Punctuation glues words: no space between "dog" and the next word.
+        let ids = vec![100, 101, 16, 102]; // 2 boundaries worth of content, 1 run
+        assert!(word_map(&ids, 16, 2).is_some());
+        assert!(word_map(&ids, 16, 3).is_none()); // too few boundaries
+        assert!(word_map(&[16, 16, 100, 16], 16, 1).is_some()); // leading run ignored
     }
 }

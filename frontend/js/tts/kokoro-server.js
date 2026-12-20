@@ -1,6 +1,6 @@
-// tts/kokoro-server.js — Kokoro through the existing /synthesize endpoint.
+// tts/kokoro-server.js — Kokoro through the /synthesize-timing endpoint.
 import { AudioEngine } from "./audio-engine.js";
-import { synthesizeUrl } from "../api.js";
+import { synthesize } from "../api.js";
 
 export class KokoroServerEngine extends AudioEngine {
   constructor(voices) {
@@ -14,7 +14,6 @@ export class KokoroServerEngine extends AudioEngine {
   async voices() { return this._voices; }
 
   async load(sentence, voiceId) {
-    const url = await synthesizeUrl(sentence.text, voiceId);
-    return { url, timings: null }; // v1: proportional highlight
+    return synthesize(sentence.text, voiceId);
   }
 }

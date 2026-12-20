@@ -2,7 +2,6 @@
 import { WebSpeechEngine } from "./webspeech.js";
 import { KokoroServerEngine } from "./kokoro-server.js";
 import { KittenServerEngine } from "./kitten-server.js";
-import { ElevenLabsEngine } from "./elevenlabs.js";
 import { fetchProviders } from "../api.js";
 
 /** @returns {Promise<object[]>} engines in voice-picker order. */
@@ -29,9 +28,6 @@ export async function buildEngines() {
       console.warn("kokoro-browser unavailable", err);
     }
   }
-
-  const eleven = providers.find((p) => p.id === "elevenlabs");
-  if (eleven && eleven.available) engines.push(new ElevenLabsEngine(eleven.voices));
 
   return engines;
 }
