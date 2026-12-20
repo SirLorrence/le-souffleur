@@ -91,6 +91,63 @@ start after install). Likewise, a stale manual server makes the service fail
 with `start-limit-hit`. `systemctl --user reset-failed souffleur-server`
 clears that.
 
+## The browser extension and the native messaging host
+
+The extension prefers to talk to the server on `localhost:8000`. When the
+server is not running, the browser cannot start it by itself, so the installer
+can also register a **native messaging host**, `souffleur-native-host`: a
+tiny binary the extension calls to start the server on demand.
+
+How it works:
+
+1. The extension probes `http://localhost:8000/tts/providers`.
+2. If nothing answers, it calls the host over Chrome's native messaging API
+   (`ensure-server`).
+3. The host checks the port; if it is free, it spawns `souffleur-server`
+   detached (`setsid`), waits up to 20 s for the port to answer, and replies.
+   A second server is never started — if the probe succeeds, the host reports
+   `started: false`.
+4. If the host is not installed (or the server cannot be started), the
+   extension falls back to the in-browser Kokoro engine (WebGPU, vendored
+   model code, no server needed) and then to Web Speech.
+
+`souffleur install` registers the host when you keep the "Native messaging
+host" option selected. It writes `com.souffleur.host.json` to every browser
+config directory that exists on the machine:
+
+- `~/.config/google-chrome/NativeMessagingHosts/`
+- `~/.config/chromium/NativeMessagingHosts/`
+- `~/.config/BraveSoftware/Brave-Browser/NativeMessagingHosts/`
+- and the matching `~/.var/app/<app-id>/…` paths for flatpak browsers
+
+The extension's ID is pinned by the `key` in `extension/manifest.json`, so the
+host manifest's `allowed_origins` always matches. For a browser the installer
+does not cover, write `com.souffleur.host.json` into that browser's
+`NativeMessagingHosts` directory:
+
+```json
+{
+  "name": "com.souffleur.host",
+  "description": "le souffleur native host — lets the browser extension start the local server",
+  "path": "/home/you/.local/bin/souffleur-native-host",
+  "type": "stdio",
+  "allowed_origins": ["chrome-extension://nhakcjciojedgddmcopgmbcnbefnmfoi/"]
+}
+```
+
+The host logs the server it spawns to `~/.cache/le-souffleur/server.log`. To
+check the host without a browser:
+
+```bash
+printf '\x06\x00\x00\x00{"cmd":"ping"}' | souffleur-native-host
+# -> {"ok":true,"pong":true,"version":"…"}
+```
+
+`SOUFFLEUR_SERVER_BIN` overrides which binary the host spawns (default: the
+`souffleur-server` next to the host, i.e. `~/.local/bin/souffleur-server`).
+The spawned server inherits the host's environment plus
+`SOUFFLEUR_PORT` set to the port from the request.
+
 ## COSMIC hotkey
 
 Settings → Keyboard → Custom Shortcuts → **Add a shortcut**:
@@ -171,7 +228,10 @@ README.md.
   `wl-paste --primary --no-newline --type text` in a terminal.
 - **"server unreachable".** The server is not running. Check
   `systemctl --user status souffleur-server`, or start `./dev.sh` (stop the
-  service first).
+  service first). From the browser extension, the same symptom means the
+  fallback chain is active: it tried the native messaging host (see "The
+  browser extension and the native messaging host") and then the in-browser
+  Kokoro engine / Web Speech.
 - **"server said 422 Unprocessable Entity".** The configured voice id is not
   known to the server — e.g. a Kitten voice without the `kitten:` prefix.
   Re-pick the voice with `souffleur config` or the tray.

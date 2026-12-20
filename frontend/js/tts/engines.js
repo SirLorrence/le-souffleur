@@ -8,19 +8,24 @@ import { fetchProviders } from "../api.js";
 export async function buildEngines() {
   const engines = [];
 
-  let providers = [];
-  try { providers = await fetchProviders(); } catch (_) { /* server down: Web Speech still works */ }
+  // fetchProviders self-heals: on network failure it asks the native
+  // messaging host (when present) to start the server, then retries once.
+  let providers = null;
+  try { providers = await fetchProviders(); } catch (_) { providers = null; }
+  const serverUp = !!providers;
 
-  const kokoro = providers.find((p) => p.id === "kokoro-server");
+  const kokoro = providers?.find((p) => p.id === "kokoro-server");
   if (kokoro && kokoro.available) engines.push(new KokoroServerEngine(kokoro.voices));
 
-  const kitten = providers.find((p) => p.id === "kitten");
+  const kitten = providers?.find((p) => p.id === "kitten");
   if (kitten && kitten.available) engines.push(new KittenServerEngine(kitten.voices));
 
   if (WebSpeechEngine.isSupported()) engines.push(new WebSpeechEngine());
 
-  // Web-only: extension side panel cannot import from a CDN (MV3 CSP).
-  if ((location.protocol === "http:" || location.protocol === "https:") && navigator.gpu) {
+  // No server (and none could be started): fall back to in-page Kokoro.
+  // WebGPU required. The extension side panel and offscreen document can load
+  // it from vendored files; the web app uses its import map + CDN.
+  if (!serverUp && typeof navigator !== "undefined" && navigator.gpu) {
     try {
       const { KokoroBrowserEngine } = await import("./kokoro-browser.js");
       engines.push(new KokoroBrowserEngine());

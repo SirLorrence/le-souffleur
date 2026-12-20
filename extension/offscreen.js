@@ -9,6 +9,8 @@ window.cancelAnimationFrame = (id) => clearTimeout(id);
 
 // Same default backend the side panel uses (see sidepanel.js).
 window.SOUFFLEUR_BASE = "http://localhost:8000";
+window.SOUFFLEUR_KOKORO_URL = chrome.runtime.getURL("lib/vendor/kokoro/kokoro.web.js");
+window.SOUFFLEUR_ORT_URL = chrome.runtime.getURL("lib/vendor/ort/");
 
 import { Player } from "./lib/player.js";
 import { buildEngines, voiceOptions, parseVoiceValue } from "./lib/tts/engines.js";

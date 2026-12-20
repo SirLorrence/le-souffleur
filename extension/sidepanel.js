@@ -4,6 +4,9 @@ import { startReader } from "./lib/app.js";
 import { startInlineSession } from "./inline.js";
 
 window.SOUFFLEUR_BASE = "http://localhost:8000";
+// Vendored kokoro-js + onnxruntime JSEP files (frontend/vendor/, copied to lib/vendor by build.sh).
+window.SOUFFLEUR_KOKORO_URL = chrome.runtime.getURL("lib/vendor/kokoro/kokoro.web.js");
+window.SOUFFLEUR_ORT_URL = chrome.runtime.getURL("lib/vendor/ort/");
 const $ = (id) => document.getElementById(id);
 
 async function activeTab() {

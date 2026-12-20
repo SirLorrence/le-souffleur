@@ -1,7 +1,10 @@
 // tts/kokoro-browser.js — Kokoro-82M inside the page (WebGPU).
-// Web app only: the extension's MV3 CSP blocks remote imports.
+// The web app resolves "kokoro-js" through its import map (CDN). The extension
+// sets globalThis.SOUFFLEUR_KOKORO_URL to its vendored copy instead, because
+// the MV3 CSP forbids remote module imports. When the extension also sets
+// SOUFFLEUR_ORT_URL, onnxruntime is pointed at the vendored JSEP wasm files
+// instead of the CDN default.
 import { AudioEngine } from "./audio-engine.js";
-import { KokoroTTS } from "kokoro-js";
 
 const MODEL_ID = "onnx-community/Kokoro-82M-v1.0-ONNX";
 const VOICES = [
@@ -10,6 +13,33 @@ const VOICES = [
   { id: "am_michael", name: "Michael (US, male)", lang: "en-us" },
   { id: "bm_george", name: "George (UK, male)", lang: "en-gb" },
 ];
+
+let modulePromise = null;
+
+function loadKokoro() {
+  if (!modulePromise) {
+    const specifier =
+      (typeof globalThis !== "undefined" && globalThis.SOUFFLEUR_KOKORO_URL) || "kokoro-js";
+    const p = import(specifier).then((mod) => {
+      const runtime = typeof globalThis !== "undefined" ? globalThis : {};
+      if (runtime.SOUFFLEUR_ORT_URL && mod.env) {
+        // Point onnxruntime at the vendored JSEP files. kokoro-js re-exports
+        // a facade with only a wasmPaths accessor (sets onnx.wasm.wasmPaths
+        // internally); the full transformers.js env nests it instead.
+        const e = mod.env;
+        if (e.backends?.onnx?.wasm) e.backends.onnx.wasm.wasmPaths = runtime.SOUFFLEUR_ORT_URL;
+        else e.wasmPaths = runtime.SOUFFLEUR_ORT_URL;
+      }
+      return mod;
+    });
+    modulePromise = p;
+    // If the load fails, allow a later retry instead of caching the rejection.
+    p.catch(() => {
+      if (modulePromise === p) modulePromise = null;
+    });
+  }
+  return modulePromise;
+}
 
 export class KokoroBrowserEngine extends AudioEngine {
   constructor() {
@@ -28,6 +58,7 @@ export class KokoroBrowserEngine extends AudioEngine {
 
   async _model() {
     if (!this._tts) {
+      const { KokoroTTS } = await loadKokoro();
       this._tts = await KokoroTTS.from_pretrained(MODEL_ID, { dtype: "fp32", device: "webgpu" });
     }
     return this._tts;

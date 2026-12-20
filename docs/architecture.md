@@ -21,6 +21,7 @@ flowchart LR
         KIT["Kitten engine<br/>(in process)"]
         SPK["souffleur-speak<br/>(hotkey helper)"]
         TRAY["souffleur-tray<br/>(status icon)"]
+        NHOST["souffleur-native-host<br/>(native messaging)"]
         STATE["$XDG_RUNTIME_DIR/<br/>souffleur-speak.state"]
         SRV --- KOK
         SRV --- KIT
@@ -32,6 +33,8 @@ flowchart LR
     end
 
     UI -->|"HTTP :8000<br/>/extract, /synthesize, ..."| SRV
+    UI -->|"native messaging<br/>ensure-server (extension only)"| NHOST
+    NHOST -->|"spawns if port 8000 is free"| SRV
     UI -->|"Web Speech API or<br/>WebGPU Kokoro"| BROWSER["speech stays<br/>in the browser"]
     SRV -->|loads once at first use| CACHE["~/.cache/le-souffleur<br/>model cache"]
     UI -->|reads / writes| LS["localStorage<br/>(voice choice, session)"]
@@ -51,6 +54,7 @@ all.
 | `extension/` | JavaScript (Manifest-V3) | The Chrome side panel. It wraps the same frontend modules. `extension/build.sh` copies the shared modules into `extension/lib/`. |
 | `server/src/bin/souffleur-speak.rs` | Rust | The helper program. It reads the primary selection and plays speech. See [DAEMON.md](DAEMON.md). |
 | `server/src/bin/souffleur.rs` | Rust | The `souffleur` CLI: `souffleur config` (voice/speed picker) and `souffleur install` (the install wizard). |
+| `server/src/bin/souffleur-native-host.rs` | Rust | Native messaging host for the browser extension. `ensure-server` probes :8000 and, if nothing answers, spawns `souffleur-server` detached and waits for the port. |
 | `server/src/bin/souffleur-tray.rs` | Rust | The tray icon (StatusNotifierItem via ksni). Voice/speed menu, enable toggle, buffering indicator. |
 | `server/src/config.rs` | Rust | Shared `~/.config/souffleur/config.toml` (`voice_id`, `speed`, `enabled`) for the CLI, daemon and tray. |
 | `server/src/state.rs` | Rust | The ephemeral `$XDG_RUNTIME_DIR/souffleur-speak.state` file (`buffering` / `speaking` / absent) shared between daemon and tray. |
@@ -93,6 +97,28 @@ There are two read modes in the extension:
   The side panel is the remote control; the page is the view. Right-click →
   "Read this with le souffleur" restricts playback to the selected range.
 
+## How the extension finds the server
+
+The extension does not require the server to be running beforehand. In order:
+
+1. **Probe.** On engine discovery (and on any network failure mid-session) the
+   extension probes `http://localhost:8000/tts/providers`. If it answers, the
+   extension uses the server like the web app does.
+2. **Auto-start.** If the probe fails, the extension calls the native
+   messaging host `com.souffleur.host` (see DAEMON.md). The host probes the
+   port again, spawns `souffleur-server` detached when it is free, waits until
+   it answers (≤ 20 s) and replies. The extension then re-probes and proceeds
+   with the server engines.
+3. **In-browser fallback.** If there is no native host (not installed, or a
+   non-Chrome browser), or the server still does not come up, the extension
+   falls back to the in-browser Kokoro engine (WebGPU, vendored code and
+   onnxruntime JSEP build under `frontend/vendor/`, so MV3's CSP is not
+   violated; first use downloads the ~330 MB model from Hugging Face), and
+   finally to Web Speech.
+
+Anything other than a network-level failure (HTTP error responses) follows
+the normal error paths and does not trigger a restart attempt.
+
 ## Voice identity and routing
 
 The voice id is the routing key. The picker stores the value as
@@ -115,6 +141,7 @@ Kitten engine needed no change in the helper program.
 | Variable | Default | Meaning |
 |---|---|---|
 | `SOUFFLEUR_PORT` | `8000` | The port of the Rust server. |
+| `SOUFFLEUR_SERVER_BIN` | `souffleur-server` next to `souffleur-native-host`, else PATH | The binary the native messaging host spawns. |
 | `SOUFFLEUR_FRONTEND` | `../frontend` | The directory of the frontend files. |
 | `SOUFFLEUR_DEVICE` | `cpu` | `cpu` or `cuda`. The CUDA execution provider only exists when the server is built with `--features cuda`. Without that build feature every value behaves like `cpu`. An unknown value logs a warning. |
 
@@ -129,12 +156,15 @@ The server uses port 8000 only.
 | `kokoro-server` | The Rust server, in-process | The default engine. 4 voices. |
 | `kitten` | The Rust server, in-process, onnx, CPU | 118 voices in 16 languages with the mini model. |
 | `webspeech` | The operating system | Web Speech API. The voices depend on your system. |
-| `kokoro-browser` | The browser, WebGPU | Kokoro runs inside Chrome or Chromium. |
+| `kokoro-browser` | The browser, WebGPU | Kokoro runs inside Chrome or Chromium. Offered only when the server engines are unavailable; the extension loads it from its vendored copy (`frontend/vendor/kokoro/`). |
 
 The frontend shows only the engines that are available. The Rust server builds
 the engine list: it always lists the Kokoro voices and it lists the Kitten
 voices from the local model cache. An absent model cache means the Kitten
-engine is hidden. The program does not fail.
+engine is hidden. The program does not fail. If the server is unreachable
+(and the extension cannot start it through the native messaging host), the
+frontend substitutes the client-side engines instead: `kokoro-browser` when
+WebGPU is available, plus `webspeech`.
 
 ## The language filter
 
