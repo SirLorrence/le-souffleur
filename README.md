@@ -1,13 +1,13 @@
 <p align="center">
-  <img src="docs/assets/souffleur-amber-512.png" alt="le souffleur — the lit s on amber" width="180">
+  <img src="docs/assets/souffleur-amber-512.png" alt="le souffleur: the lit s on amber" width="180">
 </p>
 
 # le souffleur
 
-le souffleur is a reader that works only on your computer. You give it a URL or
-text. The program reads the text to you. The program highlights the sentence and
-the word that the program reads now. Use le souffleur for long papers. One
-session only. The program has no accounts and no cloud service.
+le souffleur is a reader that runs only on your computer. You give it a URL or
+text. The program reads the text to you, and it highlights the sentence and
+the word that it reads now. Use le souffleur for long papers. One session
+only. The program has no accounts and no cloud service.
 
 The server is one Rust program. It serves the frontend, extracts the text, and
 makes the speech. It has no Python dependency. See
@@ -21,8 +21,8 @@ You need:
 - Node.js: only for the frontend tests.
 - wl-clipboard and PipeWire: only for the hotkey program. See
   [docs/DAEMON.md](docs/DAEMON.md).
-- An NVIDIA GPU: this is optional. The program works on a CPU. CPU speed is
-  faster than real time.
+- An NVIDIA GPU: this is optional. The program works on a CPU, faster than
+  real time.
 
 The build bundles espeak-ng, so no system speech package is required.
 
@@ -65,10 +65,10 @@ writes a small filter file:
   sensitive). Both engines read this one path.
 - A language is served only if it is in Kitten's `config.json`, its
   `voices_<lang>.npz` is on disk, and the filter allows it. English also gates
-  Kokoro, because Kokoro is English-only: deselect English and the installer
-  neither downloads Kokoro nor serves its voices; deselecting English while
-  keeping other languages still downloads Kitten's base files and the selected
-  Kitten voices.
+  Kokoro, because Kokoro is English-only. If you deselect English, the
+  installer neither downloads Kokoro nor serves its voices. If you deselect
+  English and keep other languages, the installer still downloads Kitten's
+  base files and the selected Kitten voices.
 - A subset selection writes the file with a header comment; selecting all 16
   languages removes the file (everything available again). Picking nothing
   downloads nothing and writes no filter.
@@ -83,11 +83,11 @@ reaches the file or the network.
 ```
 
 In a terminal, `./install.sh` runs the interactive wizard (pick components,
-voice, languages, autostart). With no terminal — or with `--yes` — it does a
-non-interactive ollama-style clean install instead: stops any running
-`souffleur-server`, builds, installs all binaries and the CUDA provider
-libraries (auto-detected via `nvidia-smi`), (re)starts the systemd user
-service, relaunches the tray, registers the native messaging host, and
+voice, languages, autostart). With no terminal, or with `--yes`, it does a
+non-interactive ollama-style clean install instead. It stops any running
+`souffleur-server`, builds, and installs all binaries and the CUDA provider
+libraries (auto-detected via `nvidia-smi`). It then restarts the systemd
+user service, relaunches the tray, registers the native messaging host, and
 rebuilds the extension. Your config, downloaded models, and language
 filter are kept.
 
@@ -119,9 +119,10 @@ you pick a subset (English is marked as also covering Kokoro). Unselected
 languages are hidden everywhere and their files are not downloaded. See the
 *Filtering by language* section above.
 
-For development, `./dev.sh` builds the server and starts it on port 8000. Note
-that `./dev.sh` fails with "address already in use" while the systemd user
-service holds port 8000; run `systemctl --user stop souffleur-server` first.
+For development, `./dev.sh` builds the server and starts it on port 8000.
+Note that `./dev.sh` fails with "address already in use" while the systemd
+user service holds port 8000. Run `systemctl --user stop souffleur-server`
+first.
 
 Open this address in your browser: http://localhost:8000
 
@@ -144,10 +145,11 @@ Open this address in your browser: http://localhost:8000
 
 The extension is a Manifest-V3 extension. It reads the page that
 you are looking at. You do not paste text into the program. The extension
-prefers the local server, but does not require it: it probes
-`http://localhost:8000` and, if the server is down, either starts it itself
-(via a small native messaging host, see below) or falls back to the in-browser
-Kokoro engine (WebGPU) and finally to Web Speech.
+prefers the local server, but does not require it. It probes
+`http://localhost:8000`. If the server is down, the extension tries to
+start it through a small native messaging host (see below). If that fails,
+the extension falls back to the in-browser Kokoro engine (WebGPU), and
+finally to Web Speech.
 
 The build script copies the frontend modules and the vendored WASM build into
 `extension/lib/`:
@@ -159,17 +161,16 @@ extension/build.sh
 Do these steps in Chrome:
 
 1. Open `chrome://extensions`.
-2. Make Developer mode active.
+2. Turn on Developer mode.
 3. Select "Load unpacked".
 4. Select the `extension/` directory.
-5. If you want the extension to start the server for you when it is not
+5. If you want the extension to start the server when it is not
    running, keep the "Native messaging host" option in `./install.sh`
-   (`souffleur install`). The extension works without it, but then the
-   server must be started by you, and the fallback is the in-browser
-   Kokoro engine.
+   (`souffleur install`). The extension works without it. You then start
+   the server yourself, and the fallback is the in-browser Kokoro engine.
 6. Select the le souffleur icon on the toolbar of a web page. A small pill
-   appears on the page — that is the player. Use it to play/pause, change the
-   speed, pick a voice, or dismiss it.
+   appears on the page. That pill is the player. Use it to play or pause,
+   change the speed, pick a voice, or dismiss it.
 7. Or right-click a selection and choose **Read this with le souffleur** to
    hear just that selection, read inline on the page.
 8. To read the page away from its own styling, press the page button on the
@@ -186,15 +187,15 @@ works offline via the vendored WASM build (`extractLocal`).
 
 If you change a frontend JavaScript file, run `extension/build.sh` again, and
 reload the extension in `chrome://extensions`. The extension ships the
-in-browser Kokoro engine as a vendored copy (`frontend/vendor/kokoro/`),
-allowed by the Manifest-V3 content security policy (`'wasm-unsafe-eval'`), so
-it works even though remote imports are blocked; the model itself
-(~330 MB) downloads from Hugging Face on first use.
+in-browser Kokoro engine as a vendored copy (`frontend/vendor/kokoro/`).
+The Manifest-V3 content security policy allows it (`'wasm-unsafe-eval'`) even
+though remote imports are blocked. The model itself (~330 MB) downloads
+from Hugging Face on first use.
 
 ## Engines
 
-The voice picker shows a group for every engine that your computer can use.
-The program shows only the groups that are available.
+The voice picker shows one group per engine that your computer can use.
+Engines that are not available are hidden.
 
 - **Kokoro**: the server makes the speech in-process. This group is available
   when the server runs. Synthesis needs the Kokoro model files. Without them,
@@ -205,30 +206,29 @@ The program shows only the groups that are available.
   tiny Kitten models are Apache-2.0. The mini model speaks 16 languages,
   including French.
 - **System voices**: your operating system makes the speech. This group is
-  available in a browser. Word highlight follows the system speech.
+  available in a browser. The word highlight follows the system speech.
 - **Kokoro (in browser)**: the browser makes the speech with WebGPU. This
-  group is available in Chrome or Chromium when WebGPU works — in the web app
-  and in the browser extension (where it is the fallback when the server is
-  down and cannot be started, since the extension ships the engine vendored).
-  The model downloads on first use.
+  group is available in Chrome or Chromium when WebGPU works, both in the web
+  app and in the browser extension. In the extension it is the fallback when
+  the server is down and cannot be started. The model downloads on first use.
 
 ### GPU (optional)
 
 The default build is CPU-only and works everywhere. CPU speed is faster than
 real time.
 
-To enable the CUDA execution provider, install a CUDA toolkit and cuDNN 9
-(Arch and CachyOS: `pacman -S cudnn`), then build with the feature:
+To use the CUDA execution provider, install a CUDA toolkit and cuDNN 9
+(Arch and CachyOS: `pacman -S cudnn`). Then build with the feature:
 
 ```bash
 cargo build --release --features cuda
 ```
 
-You can switch the device at run time, no restart needed: the tray
-icon's menu has a **Device** entry (CPU / GPU (CUDA)). The choice is written
-to `device` in `~/.config/souffleur/config.toml` and the server rebuilds its
-ONNX sessions on the next synthesis. The GPU entry is locked out (disabled)
-in builds without the `cuda` feature. The config key can also be set by hand:
+You can switch the device at run time. The tray icon menu has a
+**Device** entry (CPU / GPU (CUDA)). No restart is needed. The choice is
+written to `device` in `~/.config/souffleur/config.toml`, and the server
+rebuilds its ONNX sessions on the next synthesis. The GPU entry is disabled
+in builds without the `cuda` feature. You can also set the config key by hand:
 
 ```toml
 device = "cuda"   # or "cpu" (the default)
@@ -240,7 +240,7 @@ overrides the config file when set.
 The CUDA provider ships as two shared libraries
 (`libonnxruntime_providers_shared.so`, `libonnxruntime_providers_cuda.so`)
 that the server loads from the directory holding the executable. ort downloads
-them into its own cache (`~/.cache/ort.pyke.io/...`), not into `target/`; the
+them into its own cache (`~/.cache/ort.pyke.io/...`), not into `target/`. The
 installer finds them there (or next to the build output) and copies them next
 to the installed binary when the build has CUDA enabled. CUDA is auto-detected
 via `nvidia-smi` (override with `--cuda` / `--no-cuda`); without the libraries
@@ -248,18 +248,17 @@ the server logs a warning and runs on the CPU. When running from the cargo
 `target/` directory (as `dev.sh` does) the
 libraries are found automatically.
 
-Two failure modes are known. If cuDNN 9 is missing, every synthesis fails with
-a `libcudnn.so` error; the fix is installing cuDNN, not a code change. If free
-VRAM is too small, the CUDA provider fails to allocate; the request fails with
-an engine error rather than silently falling back. In both cases the server
-keeps running. Switch back to the CPU in the tray Device menu (or set
-`device = "cpu"` in the config file, or unset `SOUFFLEUR_DEVICE`).
+There are two known failure modes. If cuDNN 9 is missing, every synthesis
+fails with a `libcudnn.so` error. The fix is to install cuDNN. If free VRAM
+is too small, the CUDA provider fails to allocate. The request fails with
+an engine error instead of falling back silently. In both cases the server
+keeps running. To switch back to the CPU, use the tray Device menu, set
+`device = "cpu"` in the config file, or unset `SOUFFLEUR_DEVICE`.
 
 Verified end to end on an RTX 5080 with CUDA 13 and cuDNN 9: both engines
-synthesize through the CUDA provider. The GPU path is the same speed as the
-CPU path within noise on this machine (both are far faster than real time).
-The only win is that the GPU does the work, not the CPU. Do not assume a
-speed improvement.
+synthesize through the CUDA provider. On this machine the GPU path is the
+same speed as the CPU path within noise. Both are far faster than real time.
+The GPU does the work instead of the CPU. Do not assume a speed improvement.
 
 ### Environment variables
 
@@ -279,7 +278,9 @@ configurable. The server always loads the Kitten `kitten-tts-2-mini` files.
 ## Development
 
 See [docs/architecture.md](docs/architecture.md) for the file layout, the
-request flow, and the voice-id routing rules.
+request flow, and the voice-id routing rules. Markdown files in this
+repo follow the writing rules in [AGENTS.md](AGENTS.md) (Simplified
+Technical English style, no AI filler).
 
 Run the Rust tests (workspace: server, the shared extraction library, and the
 WASM bindings):
@@ -319,26 +320,28 @@ The module exports `extract_html(html, sourceUrl)` and `extract_text(text)`
 
 `wasm/build.sh` rebuilds the crate and vendors the output into
 `frontend/vendor/souffleur-wasm/`. `extension/build.sh` copies it into the
-extension. The frontend loads it through `frontend/js/wasm.js` (`initWasm`); extraction
-goes through `frontend/js/extract-wasm.js` (`extractLocal`), and the reader's
-fallback highlight schedule uses the same syllable-weighted `syllable_schedule`
-as the server (previously the browser had a separate, character-count-based
-fallback). The web app falls back to it when the server is unreachable: pasted
-text/HTML is extracted client-side, and arXiv abs/pdf URLs are fetched directly
-from arxiv.org (it sends `Access-Control-Allow-Origin: *`); other hosts still
-need the server. The vendored build is committed, so you only need wasm-pack
-when extraction or the shared helpers change.
+extension. The frontend loads the module through `frontend/js/wasm.js`
+(`initWasm`). Extraction goes through `frontend/js/extract-wasm.js`
+(`extractLocal`). The reader's fallback highlight schedule uses the same
+syllable-weighted `syllable_schedule` as the server; previously the browser
+had a separate, character-count-based fallback. When the server is
+unreachable, the web app falls back to the module. Pasted text and HTML are
+extracted client-side. arXiv abs/pdf URLs are fetched directly from
+arxiv.org (it sends `Access-Control-Allow-Origin: *`). Other hosts still
+need the server. The vendored build is committed, so you only need
+wasm-pack when extraction or the shared helpers change.
 
 ### In-browser Kitten-TTS (experimental)
 
 When no le souffleur server is reachable, the web app and the extension can
-synthesize with Kitten-TTS 2 entirely in the browser: the ONNX graph runs via
-vendored [onnxruntime-web](frontend/vendor/ort-web/), English phonemes come
-from the misaki dictionary, other languages from a vendored espeak-ng WASM
-build, and voice style tables come from `voices_<lang>.npz`, all cached in the
-browser Cache API after first use. See `frontend/vendor/README.md` for
-provenance and licenses (espeak-ng is GPL-3.0+). The in-browser path is
-automatic once no server is reachable; no flag is needed.
+synthesize with Kitten-TTS 2 entirely in the browser: the ONNX graph runs
+through the vendored [onnxruntime-web](frontend/vendor/ort-web/). English
+phonemes come from the misaki dictionary. Other languages come from
+a vendored espeak-ng WASM build. Voice style tables come from
+`voices_<lang>.npz`. Everything is cached in the browser Cache API after
+first use. See `frontend/vendor/README.md` for provenance and licenses
+(espeak-ng is GPL-3.0+). The in-browser path activates automatically when no
+server is reachable. No flag is needed.
 
 ## Credits
 
