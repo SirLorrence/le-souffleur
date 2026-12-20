@@ -1,0 +1,27 @@
+name: Build extension
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "extension/**"
+      - "frontend/**"
+      - ".github/workflows/extension.yml"
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build extension lib/
+        run: extension/build.sh
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: le-souffleur-extension
+          path: |
+            extension/
+            !extension/build.sh
