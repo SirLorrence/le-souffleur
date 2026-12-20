@@ -143,6 +143,13 @@ pub fn synthesize(text: &str, voice_id: &str, speed: f32) -> Result<(Vec<f32>, u
         return Err(TtsError::NothingToSpeak);
     }
 
+    // Kokoro v1.0 is English-only; if English was deselected in the installer
+    // (so its voice list and engine are hidden), refuse rather than synthesize
+    // into a missing model.
+    if !super::filter_allows("en") {
+        return Err(TtsError::UnknownVoice(voice_id.to_string()));
+    }
+
     let eng = engine()?;
     let table = eng
         .voices

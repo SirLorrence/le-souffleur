@@ -138,6 +138,23 @@ fn cache_dir() -> Result<PathBuf, TtsError> {
     Ok(PathBuf::from(home).join(".cache/le-souffleur/kitten-tts-2-mini"))
 }
 
+/// Whether `voices_<lang>.npz` exists in the Kitten cache dir.
+fn npz_exists(lang: &str) -> bool {
+    cache_dir()
+        .map(|d| d.join(format!("voices_{lang}.npz")).exists())
+        .unwrap_or(false)
+}
+
+/// A Kitten language is *available* when it is listed in `config.json`, its
+/// `voices_<lang>.npz` exists in the cache dir, and the shared language
+/// filter (`super::filter_allows`) allows it. This gates both the served
+/// voice list (`voices()`) and synthesis (`synthesize()`). A missing filter
+/// file means every language passes the filter part; an empty/all-comments
+/// file means none do.
+fn language_available(eng: &Engine, lang: &str) -> bool {
+    eng.languages.iter().any(|l| l == lang) && npz_exists(lang) && super::filter_allows(lang)
+}
+
 fn load_engine() -> Result<Engine, TtsError> {
     let dir = cache_dir()?;
     let config_path = dir.join("config.json");
@@ -281,6 +298,11 @@ pub fn synthesize(text: &str, voice_id: &str, speed: f32) -> Result<(Vec<f32>, u
     if !eng.languages.iter().any(|l| l == lang) {
         return Err(TtsError::UnknownVoice(voice_id.to_string()));
     }
+    // The language is filtered out by the installer selection, or its voice
+    // table is missing: refuse to synthesize before doing any work.
+    if !language_available(eng, lang) {
+        return Err(TtsError::UnknownVoice(voice_id.to_string()));
+    }
     let key_ok = eng
         .voices
         .get(lang)
@@ -419,6 +441,9 @@ pub fn voices() -> Result<Vec<VoiceInfo>, TtsError> {
     langs.sort();
     let mut out = Vec::new();
     for lang in langs {
+        if !language_available(eng, lang) {
+            continue;
+        }
         let Some(defs) = eng.voices.get(lang) else { continue };
         for d in defs {
             out.push(VoiceInfo {

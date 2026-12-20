@@ -49,6 +49,29 @@ The Kitten files are about 90 MB for the graph plus the voices.
 
 The first sentence after a cold start is slow. The other sentences are fast.
 
+### Filtering by language
+
+If you do not want every language, the installer (step 4 of *Install* below)
+lets you pick which languages to keep. Unselected languages are hidden from
+every voice list, and the engines refuse to synthesize them. The installer
+writes a small filter file:
+
+- The filter is one language code per line at `~/.cache/le-souffleur/languages`
+  (`#` comments and blank lines are ignored; codes match exactly, case
+  sensitive). Both engines read this one path.
+- A language is served only if it is in Kitten's `config.json`, its
+  `voices_<lang>.npz` is on disk, and the filter allows it. English also gates
+  Kokoro, because Kokoro is English-only: deselect English and the installer
+  neither downloads Kokoro nor serves its voices; deselecting English while
+  keeping other languages still downloads Kitten's base files and the selected
+  Kitten voices.
+- A subset selection writes the file with a header comment; selecting all 16
+  languages removes the file (everything available again). Picking nothing
+  downloads nothing and writes no filter.
+
+The installer only uses an internal list of 16 language codes; nothing you type
+reaches the file or the network.
+
 ### Install
 
 ```bash
@@ -61,8 +84,13 @@ The installer asks what you want:
 - `souffleur-speak`, the hotkey helper that reads the current selection,
 - `souffleur-tray`, a tray icon for voice, speed and on/off,
 - the browser extension build,
-- an optional model download, and
+- an optional model download, which asks which languages to keep, and
 - an optional systemd user service so the server starts at login.
+
+When you choose to download models, the installer lists 16 languages and lets
+you pick a subset (English is marked as also covering Kokoro). Unselected
+languages are hidden everywhere and their files are not downloaded. See the
+*Filtering by language* section above.
 
 It installs the binaries in `~/.local/bin` and saves your default voice and
 speed to `~/.config/souffleur/config.toml`.
