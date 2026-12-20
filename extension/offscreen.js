@@ -44,10 +44,16 @@ function sendToTab(tabId, msg) {
 }
 
 // --- persistence (pill.speed / pill.voice shared with future sessions) -------
+// Offscreen documents only get chrome.runtime — chrome.storage.local is NOT
+// available inside one (direct access throws and, swallowed here, made every
+// load return the defaults — that was the "speed resets to 1×" bug). Prefs
+// therefore round-trip through the service worker: background.js handles
+// pill:storage-get / pill:storage-set with an allowlist of keys.
+const PREF_KEYS = ["pill.speed", "pill.voice"];
 
 async function loadPersisted() {
   try {
-    const o = await chrome.storage.local.get(["pill.speed", "pill.voice"]);
+    const o = (await chrome.runtime.sendMessage({ target: "bg", type: "pill:storage-get", keys: PREF_KEYS })) || {};
     let speed = Number(o["pill.speed"]);
     // Accept any finite rate in the slider range (the panel persists 0.1 steps,
     // e.g. 1.3, which is not a pill-step speed); clamp + round, don't reset.
@@ -56,14 +62,17 @@ async function loadPersisted() {
     const voice = typeof o["pill.voice"] === "string" ? o["pill.voice"] : null;
     return { speed, voice };
   } catch (_) {
+    // SW asleep/unreachable — fall back to defaults, never throw into callers.
     return { speed: 1, voice: null };
   }
 }
 
-async function persist(key, value) {
+async function savePref(key, value) {
   try {
-    await chrome.storage.local.set({ [key]: value });
-  } catch (_) { /* storage unavailable — non-fatal */ }
+    // Await the SW's ack (sent only after chrome.storage.local.set settles) so
+    // a following loadPersisted is guaranteed to observe the write.
+    await chrome.runtime.sendMessage({ target: "bg", type: "pill:storage-set", items: { [key]: value } });
+  } catch (_) { /* runtime unavailable — non-fatal */ }
 }
 
 // --- remaining-time model ------------------------------------------------------
@@ -270,7 +279,7 @@ async function handleSetSpeed(tabId, msg) {
   if (!Number.isFinite(v)) return;
   // Accept any finite rate in the slider range (e.g. a panel-set 1.3); don't snap to pill steps.
   v = Math.round(Math.min(4.5, Math.max(0.5, v)) * 100) / 100;
-  await persist("pill.speed", v);
+  await savePref("pill.speed", v);
   const s = sessions.get(tabId);
   if (s) {
     s.speed = v;
@@ -290,7 +299,7 @@ async function handleSetVoice(tabId, msg) {
     return;
   }
   if (!voiceExists(groups, engineId, voiceId)) return;
-  await persist("pill.voice", engineId + ":" + voiceId);
+  await savePref("pill.voice", engineId + ":" + voiceId);
   const s = sessions.get(tabId);
   if (s) { s.engineId = engineId; s.voiceId = voiceId; }
   await broadcastState(tabId);

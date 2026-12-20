@@ -108,10 +108,43 @@ function ensureOffscreen() {
 // --- message router ----------------------------------------------------------
 // target:"offscreen" → ensure the offscreen doc, forward with tabId filled from sender.
 // target:"tab"       → deliver to that tab only.
+// pill:storage-*     → storage relay for the offscreen doc (see below).
 // everything else    → legacy handling (capture for the clean-page path).
+
+// Offscreen documents only get chrome.runtime — chrome.storage.local is NOT
+// available inside one — so the pill's prefs round-trip through this service
+// worker. Keys are allowlisted; the offscreen can only read/write these two.
+const PILL_STORAGE_KEYS = ["pill.speed", "pill.voice"];
 
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   if (!message || typeof message.type !== "string") return false;
+
+  if (message.type === "pill:storage-get") {
+    const keys = Array.isArray(message.keys)
+      ? message.keys.filter((k) => PILL_STORAGE_KEYS.includes(k))
+      : [];
+    chrome.storage.local.get(keys).then(
+      (result) => sendResponse(result && typeof result === "object" ? result : {}),
+      () => sendResponse({}) // storage error (e.g. QUOTA / corrupt) — fall back to defaults
+    );
+    return true; // keep the channel open; reply asynchronously
+  }
+
+  if (message.type === "pill:storage-set") {
+    const items = message.items && typeof message.items === "object" ? message.items : {};
+    const allowed = {};
+    for (const k of PILL_STORAGE_KEYS) if (k in items) allowed[k] = items[k];
+    if (Object.keys(allowed).length) {
+      // Ack only AFTER the write has landed, so an offscreen that awaits this
+      // response is guaranteed to observe the write on its next storage-get.
+      chrome.storage.local.set(allowed).then(
+        () => sendResponse({ ok: true }),
+        () => sendResponse({ ok: false })
+      );
+      return true; // keep the channel open until the set settles
+    }
+    return false; // nothing allowlisted to write — fire-and-forget
+  }
 
   if (message.target === "offscreen") {
     const tabId = sender.tab && sender.tab.id;
