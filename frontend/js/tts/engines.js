@@ -23,7 +23,7 @@ export async function buildEngines() {
   if (WebSpeechEngine.isSupported()) engines.push(new WebSpeechEngine());
 
   // No server (and none could be started): fall back to in-page Kokoro.
-  // WebGPU required. The extension side panel and offscreen document can load
+  // WebGPU required. The extension reader page and offscreen document can load
   // it from vendored files; the web app uses its import map + CDN.
   if (!serverUp && typeof navigator !== "undefined" && navigator.gpu) {
     try {

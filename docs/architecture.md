@@ -51,7 +51,7 @@ all.
 |---|---|---|
 | `frontend/` | JavaScript (ES modules) | The reader UI. No build step and no bundler. The browser loads the files as they are. |
 | `server/` | Rust (axum) | Serves the frontend files. Extracts text in-process. Makes speech with the Kokoro and Kitten engines in-process. Aggregates the engine list at `/tts/providers`. |
-| `extension/` | JavaScript (Manifest-V3) | The Chrome side panel. It wraps the same frontend modules. `extension/build.sh` copies the shared modules into `extension/lib/`. |
+| `extension/` | JavaScript (Manifest-V3) | The Chrome extension: an on-page pill player, a read-mode tab, and a right-click menu. It wraps the same frontend modules. `extension/build.sh` copies the shared modules into `extension/lib/`. |
 | `server/src/bin/souffleur-speak.rs` | Rust | The helper program. It reads the primary selection and plays speech. See [DAEMON.md](DAEMON.md). |
 | `server/src/bin/souffleur.rs` | Rust | The `souffleur` CLI: `souffleur config` (voice/speed picker) and `souffleur install` (the install wizard). |
 | `server/src/bin/souffleur-native-host.rs` | Rust | Native messaging host for the browser extension. `ensure-server` probes :8000 and, if nothing answers, spawns `souffleur-server` detached and waits for the port. |
@@ -85,17 +85,19 @@ all.
 
 There are two read modes in the extension:
 
-- **Clean page** (the reader view): the extension sends the captured HTML to
-  `POST /extract`; the server extracts it; the panel renders the result. If the
-  server is down, the frontend falls back to the vendored WASM build
-  (`frontend/vendor/souffleur-wasm/`, via `frontend/js/extract-wasm.js`) and
-  extracts client-side.
-- **Inline** ("Read inline" / the right-click menu): the content script
+- **Clean page** (the read mode): the pill's page button snapshots the tab's
+  HTML into `chrome.storage.session` and opens `extension/reader.html` in a
+  new tab. The reader extracts the article client-side with the vendored WASM
+  build (`frontend/vendor/souffleur-wasm/`, via `frontend/js/extract-wasm.js`)
+  and renders it with the same reader the web app uses.
+- **Inline** (the pill / the right-click menu): the content script
   (`extension/content.js`) builds a sentence map straight from the live DOM
   (`Intl.Segmenter`, no server round-trip) and paints the current sentence and
   word with the CSS Custom Highlight API — no nodes are inserted into the page.
-  The side panel is the remote control; the page is the view. Right-click →
-  "Read this with le souffleur" restricts playback to the selected range.
+  The pill is the remote control; the page is the view. Right-click →
+  "Read this with le souffleur" reads just the selected range: the service
+  worker slices the mapped segments and prepares an offscreen session playing
+  only those.
 
 ## How the extension finds the server
 
@@ -235,7 +237,7 @@ Direction of flow:
 - **Browser → tray/CLI.** User changes call `POST /config` (debounced for the
   speed slider). The tray re-reads the file every 200 ms and re-renders its
   Voice/Speed radios.
-- **Tray/CLI → browser.** The reader panel (and the inline session) poll
+- **Tray/CLI → browser.** The reader page (and the inline session) poll
   `GET /config` every 2 s and apply changes (slider, voice picker, next
   sentences). The pill's offscreen player polls the same endpoint while any
   session exists and applies speed to the running player immediately and voice

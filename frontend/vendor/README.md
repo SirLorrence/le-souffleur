@@ -26,7 +26,7 @@ these; it imports kokoro-js from a CDN via the import map in `frontend/index.htm
   - 08fb86ec433c78bfb032c5d84a68b8e8e5a8d81268fa39e24314179a5767a5b9  ort-wasm-simd-threaded.jsep.mjs
   - c46655e8a94afc45338d4cb2b840475f88e5012d524509916e505079c00bfa39  ort-wasm-simd-threaded.jsep.wasm
 - Loaded via `env.backends.onnx.wasm.wasmPaths`, which the extension sets to
-  `chrome.runtime.getURL("lib/vendor/ort/")` (see extension/sidepanel.js and
+  `chrome.runtime.getURL("lib/vendor/ort/")` (see extension/reader.js and
   extension/offscreen.js). The web app leaves the default (CDN).
 
 Model weights (~330 MB, onnx-community/Kokoro-82M-v1.0-ONNX) are NOT vendored;

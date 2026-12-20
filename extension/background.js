@@ -1,29 +1,9 @@
 // background.js — message router, offscreen lifecycle, action click, context menus.
-// Existing flows (capture for clean-page extraction, selection read menu) unchanged.
 
 const READ_MENU_ID = "souffleur-read-selection";
-const PANEL_MENU_ID = "souffleur-open-panel";
-
-// The action click toggles the pill; the side panel lives on a context-menu item.
-// The old openPanelOnActionClick:true persisted across reloads, so disable it
-// explicitly (at every service-worker start, not just on install).
-// Guarded: on Chrome < 114 chrome.sidePanel is undefined and a synchronous
-// TypeError here would kill every listener registration below.
-try {
-  const p = chrome.sidePanel && typeof chrome.sidePanel.setPanelBehavior === "function"
-    ? chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: false })
-    : null;
-  if (p && typeof p.catch === "function") p.catch(() => {});
-} catch (_) { /* side panel unavailable — pill still works */ }
 
 chrome.runtime.onInstalled.addListener(() => {
-  // The action click now toggles the pill; the side panel is behind a context-menu item.
   // create() errors on duplicate ids across updates — swallow via lastError.
-  chrome.contextMenus.create({
-    id: PANEL_MENU_ID,
-    title: "Open le souffleur panel",
-    contexts: ["all"],
-  }, () => void chrome.runtime.lastError);
   chrome.contextMenus.create({
     id: READ_MENU_ID,
     title: "Read this with le souffleur",
@@ -42,17 +22,64 @@ chrome.action.onClicked.addListener(async (tab) => {
   }
 });
 
+// Show the pill on the tab (building it if needed). `opts` is forwarded to the
+// content script: { flash: true } flashes the time chip (used for failures),
+// { prepared: true } marks an already-prepared session for the toggle path.
+async function showPill(tabId, opts) {
+  try {
+    await chrome.tabs.sendMessage(tabId, { type: "pill:show", ...(opts || {}) });
+  } catch (_) { /* pill unavailable on this page — nothing more we can do */ }
+}
+
+// Right-click → "Read this with le souffleur": read the current selection
+// inline through the pill. The selection becomes an offscreen session
+// over just the selected segments.
+async function readSelection(tab) {
+  const tabId = tab.id;
+  try {
+    await chrome.scripting.executeScript({ target: { tabId }, files: ["content.js"] });
+    const resp = await chrome.tabs.sendMessage(tabId, { type: "souffleur:prepare" });
+    const segs = resp && Array.isArray(resp.segments) ? resp.segments : [];
+    const sel = resp && resp.selection;
+    const i0 = sel ? segs.findIndex((s) => s.id === sel.startId) : -1;
+    const i1 = sel ? segs.findIndex((s) => s.id === sel.endId) : -1;
+    if (i0 < 0 || i1 < i0) {
+      // Selection gone or not mappable — surface it on the pill instead of failing silently.
+      await showPill(tabId, { flash: true });
+      return;
+    }
+    await ensureOffscreen();
+    await chrome.runtime.sendMessage({
+      target: "offscreen", tabId,
+      type: "pill:prepare", segments: segs.slice(i0, i1 + 1), play: true,
+    });
+    await showPill(tabId, { prepared: true });
+  } catch (err) {
+    console.warn("souffleur: could not read the selection", err && err.message ? err.message : err);
+    await showPill(tabId, { flash: true });
+  }
+}
+
+// "Open in a clean page" (the pill's page button): snapshot the tab's HTML into
+// session storage, then open reader.html — a read-mode tab that extracts and
+// renders the article with the usual reader controls.
+async function openReaderPage(tabId) {
+  const results = await chrome.scripting.executeScript({
+    target: { tabId },
+    func: () => ({ html: document.documentElement.outerHTML, url: location.href, title: document.title }),
+  });
+  const page = results && results[0] && results[0].result;
+  if (!page || !page.html) throw new Error("Can't read this page.");
+  // chrome.storage.session is capped (~10 MB) — bail out on enormous pages.
+  if (page.html.length > 8 * 1024 * 1024) throw new Error("Page is too large for the clean view.");
+  await chrome.storage.session.set({ "souffleur.reader.page": page });
+  await chrome.tabs.create({ url: chrome.runtime.getURL("reader.html") });
+}
+
 chrome.contextMenus.onClicked.addListener((info, tab) => {
   if (!tab || tab.id == null) return;
   if (info.menuItemId === READ_MENU_ID) {
-    // No await before sidePanel.open: it must run inside the user gesture.
-    chrome.sidePanel.open({ tabId: tab.id }).catch(() => {});
-    chrome.storage.session.set({ "souffleur.pendingSelection": { tabId: tab.id } }).catch(() => {});
-    chrome.runtime.sendMessage({ type: "souffleur:readSelection", tabId: tab.id }).catch(() => {});
-    return;
-  }
-  if (info.menuItemId === PANEL_MENU_ID) {
-    chrome.sidePanel.open({ tabId: tab.id }).catch(() => {});
+    readSelection(tab);
   }
 });
 
@@ -109,7 +136,7 @@ function ensureOffscreen() {
 // target:"offscreen" → ensure the offscreen doc, forward with tabId filled from sender.
 // target:"tab"       → deliver to that tab only.
 // pill:storage-*     → storage relay for the offscreen doc (see below).
-// everything else    → legacy handling (capture for the clean-page path).
+// otherwise          → souffleur:open-page (pill's page button → clean read-mode tab).
 
 // Offscreen documents only get chrome.runtime — chrome.storage.local is NOT
 // available inside one — so the pill's prefs round-trip through this service
@@ -166,37 +193,15 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     return false;
   }
 
-  if (message.type === "capture") {
-    (async () => {
-      try {
-        const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
-        if (!tab || tab.id == null) {
-          sendResponse({ error: "Can't read this page type." });
-          return;
-        }
-
-        const results = await chrome.scripting.executeScript({
-          target: { tabId: tab.id },
-          func: () => ({
-            html: document.documentElement.outerHTML,
-            url: location.href,
-          }),
-        });
-
-        const result = results && results[0] && results[0].result;
-        if (!result) {
-          sendResponse({ error: "Can't read this page type." });
-          return;
-        }
-
-        sendResponse(result);
-      } catch (e) {
-        const detail = e && e.message ? e.message : String(e);
-        sendResponse({ error: "Can't read this page: " + detail });
-      }
-    })();
-
-    return true;
+  if (message.type === "souffleur:open-page") {
+    // Sent by the pill's page button; sender.tab is the tab to snapshot.
+    const tab = sender.tab;
+    if (!tab || tab.id == null) return false;
+    openReaderPage(tab.id).catch((err) => {
+      console.warn("souffleur: open reader page failed", err && err.message ? err.message : err);
+      showPill(tab.id, { flash: true });
+    });
+    return false;
   }
 
   return false;

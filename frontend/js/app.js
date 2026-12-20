@@ -1,4 +1,4 @@
-// app.js — shared reader wiring for the web app and the extension side panel.
+// app.js — shared reader wiring for the web app and the extension reader page.
 import { Reader } from "./reader.js";
 import { Player } from "./player.js";
 import { Highlighter } from "./sync.js";

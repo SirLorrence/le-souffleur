@@ -1,14 +1,13 @@
 {
   "manifest_version": 3,
   "name": "le souffleur",
-  "version": "0.6.0",
+  "version": "0.7.0",
   "description": "Read the current page aloud with follow-along highlighting.",
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAx26wf0geGxvh7cWboDEdN5QTYO4la089slqNsnWrqgMXNwZ6rJtztaB1IeAeOgy7l0FRL+juV768/t0DQbe4BjfhAti8DWsELBVRRVsKLd3dtBytp5R0EMZS0ONB9KmB7Rib+X74SZNRHXaRvrpPzbzMkvv9eVM5WPn+zasyG9ldu3/f9F61+efvzG5DztFVyR1sx/48K57Es3cIDHD5a43Kj8wQMqiusVxligsmGCfq+LvU9mBYOhjmfTaEYXen7HN25B3D3yzYiXfsoTPV9fx1e5dTWuBZnU5Zb5jlHPlsvvnw3R393t2Vz2qpBgIlch5DP7AZFpu9xmDj6B19JwIDAQAB",
   "action": { "default_title": "Read this page with le souffleur" },
   "background": { "service_worker": "background.js" },
-  "permissions": ["activeTab", "scripting", "sidePanel", "contextMenus", "storage", "offscreen", "nativeMessaging"],
+  "permissions": ["activeTab", "scripting", "contextMenus", "storage", "offscreen", "nativeMessaging"],
   "host_permissions": ["http://localhost:8000/*", "https://*/*", "http://*/*"],
-  "side_panel": { "default_path": "sidepanel.html" },
   "content_security_policy": {
     "extension_pages": "script-src 'self' 'wasm-unsafe-eval'; object-src 'self'"
   }
