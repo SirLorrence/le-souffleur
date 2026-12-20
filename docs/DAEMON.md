@@ -1,14 +1,14 @@
-# souffleur-speak and souffleur-tray — the desktop half
+# souffleur-speak and souffleur-tray: the desktop half
 
 `souffleur-speak` reads the primary selection (the text that you highlighted;
 the clipboard is untouched), sends it to the local server, and plays the audio
 through PipeWire. If you press the hotkey while it is speaking, playback stops.
 
 `souffleur-tray` puts le souffleur in the system tray (COSMIC status area, or
-the KDE system tray): an enable/disable toggle, a voice menu, a speed menu, and
-a one-off "Read selection". With souffleur enabled it shows the amber
-Souffleur Amber state icon (idle outline block, buffering = one breath ring,
-speaking = two rings); when disabled it shows a red dot instead.
+the KDE system tray). It offers an enable/disable toggle, a voice menu, a
+speed menu, and a one-off "Read selection". With souffleur enabled it shows
+the amber Souffleur Amber state icon (idle outline block, buffering = one
+breath ring, speaking = two rings). When disabled it shows a red dot instead.
 
 Both read `~/.config/souffleur/config.toml`; `souffleur config` edits it from
 a terminal. The installer (`./install.sh`) sets all of this up; the manual
@@ -29,9 +29,9 @@ The recommended way is the installer at the repository root:
 ./install.sh
 ```
 
-It builds the binaries, installs `souffleur`, `souffleur-speak` and
-`souffleur-tray` into `~/.local/bin`, lets you pick a default voice and
-speed, and — optionally — installs a systemd user unit
+It builds the binaries and installs `souffleur`, `souffleur-speak` and
+`souffleur-tray` into `~/.local/bin`. It lets you pick a default voice and
+speed. It can also install a systemd user unit
 (`souffleur-server.service`) that starts the server at login.
 
 By hand instead:
@@ -49,7 +49,7 @@ Make sure `~/.local/bin` is on your `PATH`.
 `~/.config/souffleur/config.toml`:
 
 ```toml
-voice_id = "kitten:otis-en"   # or e.g. "af_heart" for Kokoro; "kitten:" prefix routes to Kitten
+voice_id = "kitten:otis-en"   # or "af_heart" for Kokoro; "kitten:" prefix routes to Kitten
 speed = 1.0                   # 0.75 – 2.0; sent to the synthesizer, not the player
 enabled = true                # false: hotkey and tray "Read selection" do nothing
 ```
@@ -64,11 +64,11 @@ next read.
 `souffleur-tray` shows a dot in the status area: green = le souffleur is
 enabled, red = disabled. Click it to open the menu:
 
-- **Enabled / Disabled** — the master switch. Disabled means the hotkey and
+- **Enabled / Disabled**: the master switch. Disabled means the hotkey and
   "Read selection" do nothing. The icon flips immediately.
-- **Voice / Speed** — the same settings as `souffleur config`.
-- **Read selection** — same as the hotkey.
-- **Quit** — exits the tray.
+- **Voice / Speed**: the same settings as `souffleur config`.
+- **Read selection**: the same as the hotkey.
+- **Quit**: exits the tray.
 
 While the daemon is synthesizing, the tray briefly shows a refresh icon and
 "le souffleur — buffering…" (it polls `$XDG_RUNTIME_DIR/souffleur-speak.state`).
@@ -96,9 +96,9 @@ clears that.
 ## The browser extension and the native messaging host
 
 The extension prefers to talk to the server on `localhost:8000`. When the
-server is not running, the browser cannot start it by itself, so the installer
-can also register a **native messaging host**, `souffleur-native-host`: a
-tiny binary the extension calls to start the server on demand.
+server is not running, the browser cannot start it by itself. So the
+installer can also register a **native messaging host**, `souffleur-native-host`:
+a tiny binary the extension calls to start the server on demand.
 
 How it works:
 
@@ -107,11 +107,11 @@ How it works:
    (`ensure-server`).
 3. The host checks the port; if it is free, it spawns `souffleur-server`
    detached (`setsid`), waits up to 20 s for the port to answer, and replies.
-   A second server is never started — if the probe succeeds, the host reports
+   A second server is never started. If the probe succeeds, the host reports
    `started: false`.
-4. If the host is not installed (or the server cannot be started), the
+4. If the host is not installed, or the server cannot be started, the
    extension falls back to the in-browser Kokoro engine (WebGPU, vendored
-   model code, no server needed) and then to Web Speech.
+   model code, no server needed). If that also fails, it uses Web Speech.
 
 `souffleur install` registers the host when you keep the "Native messaging
 host" option selected. It writes `com.souffleur.host.json` to every browser
@@ -146,7 +146,7 @@ printf '\x06\x00\x00\x00{"cmd":"ping"}' | souffleur-native-host
 ```
 
 `SOUFFLEUR_SERVER_BIN` overrides which binary the host spawns (default: the
-`souffleur-server` next to the host, i.e. `~/.local/bin/souffleur-server`).
+`souffleur-server` next to the host, for example `~/.local/bin/souffleur-server`).
 The spawned server inherits the host's environment plus
 `SOUFFLEUR_PORT` set to the port from the request.
 
@@ -178,7 +178,7 @@ System Settings → Keyboard → Shortcuts → **Add New…** → *Command or Sc
 
 | Field | Value |
 |---|---|
-| Name | le souffleur — read selection |
+| Name | le souffleur: read selection |
 | Command | `souffleur-speak` |
 | Trigger | `Meta+Alt+S` |
 
@@ -233,11 +233,11 @@ README.md.
 - **"server unreachable".** The server is not running. Check
   `systemctl --user status souffleur-server`, or start `./dev.sh` (stop the
   service first). From the browser extension, the same symptom means the
-  fallback chain is active: it tried the native messaging host (see "The
-  browser extension and the native messaging host") and then the in-browser
-  Kokoro engine / Web Speech.
+  fallback chain is active. The extension tried the native messaging host
+  (see "The browser extension and the native messaging host"), then the
+  in-browser Kokoro engine, then Web Speech.
 - **"server said 422 Unprocessable Entity".** The configured voice id is not
-  known to the server — e.g. a Kitten voice without the `kitten:` prefix.
+  known to the server, for example a Kitten voice without the `kitten:` prefix.
   Re-pick the voice with `souffleur config` or the tray.
 - **No sound, and no error.** Check `pw-play` on its own:
   `ffmpeg -f lavfi -i sine=frequency=440:duration=1 -f wav - | pw-play -`

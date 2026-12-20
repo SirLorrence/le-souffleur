@@ -49,7 +49,7 @@ all.
 
 | Path | Language | Job |
 |---|---|---|
-| `frontend/` | JavaScript (ES modules) | The reader UI. No build step and no bundler. The browser loads the files as they are. Ships an in-browser Kitten-TTS engine (`js/tts/kitten-browser.js` + `js/tts/kitten-core.js`): ort-web + espeak-ng WASM + the misaki dictionary, models fetched from Hugging Face and cached — used when no server is reachable. |
+| `frontend/` | JavaScript (ES modules) | The reader UI. No build step and no bundler. The browser loads the files as they are. Ships an in-browser Kitten-TTS engine (`js/tts/kitten-browser.js` + `js/tts/kitten-core.js`): ort-web + espeak-ng WASM + the misaki dictionary. The models are fetched from Hugging Face and cached. Used when no server is reachable. |
 | `server/` | Rust (axum) | Serves the frontend files. Extracts text in-process. Makes speech with the Kokoro and Kitten engines in-process. Aggregates the engine list at `/tts/providers`. |
 | `extension/` | JavaScript (Manifest-V3) | The Chrome extension: an on-page pill player, a read-mode tab, and a right-click menu. It wraps the same frontend modules. `extension/build.sh` copies the shared modules into `extension/lib/`. |
 | `server/src/bin/souffleur-speak.rs` | Rust | The helper program. It reads the primary selection and plays speech. See [DAEMON.md](DAEMON.md). |
@@ -58,7 +58,7 @@ all.
 | `server/src/bin/souffleur-tray.rs` | Rust | The tray icon (StatusNotifierItem via ksni). Voice/speed menu, enable toggle, buffering indicator. |
 | `server/src/config.rs` | Rust | Shared `~/.config/souffleur/config.toml` (`voice_id`, `speed`, `enabled`) for the CLI, daemon and tray. |
 | `server/src/state.rs` | Rust | The ephemeral `$XDG_RUNTIME_DIR/souffleur-speak.state` file (`buffering` / `speaking` / absent) shared between daemon and tray. |
-| `crates/souffleur-extract/`, `crates/souffleur-shared/`, `wasm/` | Rust | `souffleur-extract` is the extraction pipeline; `souffleur-shared` holds the helpers used by both sides (syllable-weighted timing, loudness normalisation, PCM16 WAV encoding, arXiv URL rewriting, token→word mapping). Both compile to wasm via the `wasm/` wasm-pack wrapper. The vendored build lives in `frontend/vendor/souffleur-wasm/`. |
+| `crates/souffleur-extract/`, `crates/souffleur-shared/`, `wasm/` | Rust | `souffleur-extract` is the extraction pipeline; `souffleur-shared` holds the helpers used by both sides (syllable-weighted timing, loudness normalization, PCM16 WAV encoding, arXiv URL rewriting, token→word mapping). Both compile to wasm via the `wasm/` wasm-pack wrapper. The vendored build lives in `frontend/vendor/souffleur-wasm/`. |
 
 ## How a page becomes speech
 
@@ -74,16 +74,16 @@ all.
    engine returns samples plus per-word timings when they are available. The
    server encodes them as a base64 WAV and returns both as JSON.
 7. The frontend plays the WAV with the Web Audio API.
-8. The highlighter follows the speech, using the timings from the server when
-   present: the Kitten engine returns real per-word timings derived from the
-   model's per-token durations, and the Kokoro engine returns a
+8. The highlighter follows the speech. It uses the timings from the server when
+   they are present: the Kitten engine returns real per-word timings derived from
+   the model's per-token durations, and the Kokoro engine returns a
    syllable-weighted schedule. Otherwise (Web Speech, kokoro-browser, or an
    alignment that fails internal consistency checks) the frontend falls back to
    the proportional schedule in `frontend/js/tts/timing.js`.
 
-## How a page becomes speech
+## Read modes in the extension
 
-There are two read modes in the extension:
+The extension has two read modes:
 
 - **Clean page** (the read mode): the pill's page button snapshots the tab's
   HTML into `chrome.storage.session` and opens `extension/reader.html` in a
@@ -93,14 +93,15 @@ There are two read modes in the extension:
   app uses. When the server is unreachable the web app falls back the same
   way; arXiv abs/pdf URLs are fetched directly from arxiv.org (CORS `*`),
   other hosts still need the server.
-- **Inline** (the pill / the right-click menu): the content script
+- **Inline** (the pill, or the right-click menu): the content script
   (`extension/content.js`) builds a sentence map straight from the live DOM
-  (`Intl.Segmenter`, no server round-trip) and paints the current sentence and
-  word with the CSS Custom Highlight API — no nodes are inserted into the page.
-  The pill is the remote control; the page is the view. Right-click →
-  "Read this with le souffleur" reads just the selected range: the service
-  worker slices the mapped segments and prepares an offscreen session playing
-  only those.
+  (`Intl.Segmenter`, no server round-trip). It paints the current sentence
+  and word with the CSS Custom Highlight API. No nodes are inserted into
+  the page.
+  The pill is the remote control; the page is the view. Right-click and
+  choose "Read this with le souffleur" to read just the selected range: the
+  service worker slices the mapped segments and prepares an offscreen
+  session playing only those.
 
 ## How the extension finds the server
 
@@ -116,10 +117,10 @@ The extension does not require the server to be running beforehand. In order:
    with the server engines.
 3. **In-browser fallback.** If there is no native host (not installed, or a
    non-Chrome browser), or the server still does not come up, the extension
-   falls back to the in-browser Kokoro engine (WebGPU, vendored code and
-   onnxruntime JSEP build under `frontend/vendor/`, so MV3's CSP is not
-   violated; first use downloads the ~330 MB model from Hugging Face), and
-   finally to Web Speech.
+   falls back to the in-browser Kokoro engine (WebGPU). The engine uses
+   vendored code and an onnxruntime JSEP build under `frontend/vendor/`, so
+   MV3's CSP is not violated. First use downloads the ~330 MB model from
+   Hugging Face. If that also fails, the extension uses Web Speech.
 
 Anything other than a network-level failure (HTTP error responses) follows
 the normal error paths and does not trigger a restart attempt.
@@ -151,9 +152,9 @@ Kitten engine needed no change in the helper program.
 | `SOUFFLEUR_DEVICE` | unset | Overrides the `device` key in `~/.config/souffleur/config.toml` (`cpu` or `cuda`, default `cpu`). The CUDA execution provider only exists when the server is built with `--features cuda`; without it, `cuda` logs a warning and runs on the CPU. An unknown value logs a warning and falls back to the config file. |
 
 The `device` config key is what the tray widget's Device menu edits. It takes
-effect on the next synthesis: the server caches one engine per device and
-rebuilds it when the selected device changes (an in-flight synthesis keeps
-its sessions and finishes on the old device). Builds without the `cuda`
+effect on the next synthesis. The server caches one engine per device and
+rebuilds it when the selected device changes. An in-flight synthesis keeps
+its sessions and finishes on the old device. Builds without the `cuda`
 feature disable the GPU option in the tray menu.
 
 The server uses port 8000 only.
@@ -205,15 +206,15 @@ download and the filter file.
 
 ## The helper program
 
-`souffleur-speak` reads the primary selection with `wl-paste`. It reads
+The helper program reads the primary selection with `wl-paste`. It reads
 `~/.config/souffleur/config.toml` for the voice, the speed and the enabled
-flag; `--speed`/`--voice` override it. Speed goes to the synthesizer (the
-engines' `speed` tensor), not to the player. It sends the text to
+flag; `--speed`/`--voice` override it. The speed goes to the synthesizer (the
+engines' `speed` tensor), not to the player. The helper sends the text to
 `POST /speak`. The Rust server makes one WAV for the whole text. The program
 plays the WAV with `pw-play`. A second press stops the speech: the program
 keeps a pid file and kills the old player. An empty selection gives exit
-code 1; a disabled config exits silently. While it runs it writes
-`$XDG_RUNTIME_DIR/souffleur-speak.state` (`buffering`, then `speaking`); the
+code 1. A disabled config exits silently. While the program runs, it writes
+`$XDG_RUNTIME_DIR/souffleur-speak.state` (`buffering`, then `speaking`). The
 tray polls that file to show its state.
 
 ## Keeping the tray and the browser in sync
@@ -229,11 +230,11 @@ keep the two in lockstep, the server re-exposes the config file on HTTP:
   of the local server.
 
 The browser side (`frontend/js/remote-config.js`, shared by the web app and the
-extension) maps between the two voice id formats: the file stores the server
-routing id (`af_heart`, `kitten:<id>`), the UI stores `<engineId>:<voiceId>`
+extension) maps between the two voice id formats. The file stores the server
+routing id (`af_heart`, `kitten:<id>`). The UI stores `<engineId>:<voiceId>`
 (`kokoro-server:af_heart`). Web Speech and in-browser Kokoro voices have no
-server counterpart and are never pushed; a selection of one is left alone by the
-sync. Speed is engine-agnostic and always syncs.
+server counterpart and are never pushed; a selection of one is left alone by
+the sync. Speed is engine-agnostic and always syncs.
 
 Direction of flow:
 
@@ -251,8 +252,8 @@ server is down the sync is a silent no-op: both sides keep their local state.
 
 ## Data and storage
 
-The program has no database. It keeps no user data on disk. The state lives in
-three places only:
+The program has no database, and it keeps no user data on disk. The state
+lives in these places only:
 
 - The browser: the current text and the saved voice choice.
 - The model cache in `~/.cache/le-souffleur/`: the model files.
