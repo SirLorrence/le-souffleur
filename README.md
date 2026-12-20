@@ -78,7 +78,30 @@ reaches the file or the network.
 ./install.sh
 ```
 
-The installer asks what you want:
+In a terminal, `./install.sh` runs the interactive wizard (pick components,
+voice, languages, autostart). With no terminal — or with `--yes` — it does a
+non-interactive ollama-style clean install instead: stops any running
+`souffleur-server`, builds, installs all binaries and the CUDA provider
+libraries (auto-detected via `nvidia-smi`), (re)starts the systemd user
+service, relaunches the tray, registers the native messaging host, and
+rebuilds the extension. Your config, downloaded models, and language
+filter are kept.
+
+Flags:
+
+| Flag | Effect |
+| --- | --- |
+| `--yes`, `-y` | Unattended clean install, even in a terminal (default when there's no TTY) |
+| `--interactive`, `-i` | Force the question-and-answer wizard (needs a terminal) |
+| `--with-models` | Also download the speech models for all 16 languages (~430 MB) |
+| `--with-models=en,fr` | Download only the listed languages (comma-separated codes) and show only those languages |
+| `--cuda` | Build with CUDA explicitly (default: auto-detect via `nvidia-smi`) |
+| `--no-cuda` | Skip the CUDA build (CPU only) |
+
+It installs the binaries in `~/.local/bin` and leaves your existing
+voice/speed config alone (a default one is created on first install).
+
+The wizard (`--interactive`, or plain `./install.sh` in a terminal) asks about:
 
 - the Rust server (extraction + Kokoro + Kitten in-process),
 - `souffleur-speak`, the hotkey helper that reads the current selection,
@@ -91,9 +114,6 @@ When you choose to download models, the installer lists 16 languages and lets
 you pick a subset (English is marked as also covering Kokoro). Unselected
 languages are hidden everywhere and their files are not downloaded. See the
 *Filtering by language* section above.
-
-It installs the binaries in `~/.local/bin` and saves your default voice and
-speed to `~/.config/souffleur/config.toml`.
 
 For development, `./dev.sh` builds the server and starts it on port 8000. Note
 that `./dev.sh` fails with "address already in use" while the systemd user
@@ -213,10 +233,13 @@ overrides the config file when set.
 
 The CUDA provider ships as two shared libraries
 (`libonnxruntime_providers_shared.so`, `libonnxruntime_providers_cuda.so`)
-that the server loads from the directory holding the executable.
-`souffleur install` copies them next to the binary when you build with
-`--features cuda`; without them the server logs a warning and runs on the
-CPU. When running from the cargo `target/` directory (as `dev.sh` does) the
+that the server loads from the directory holding the executable. ort downloads
+them into its own cache (`~/.cache/ort.pyke.io/...`), not into `target/`; the
+installer finds them there (or next to the build output) and copies them next
+to the installed binary when the build has CUDA enabled. CUDA is auto-detected
+via `nvidia-smi` (override with `--cuda` / `--no-cuda`); without the libraries
+the server logs a warning and runs on the CPU. When running from the cargo
+`target/` directory (as `dev.sh` does) the
 libraries are found automatically.
 
 Two failure modes are known. If cuDNN 9 is missing, every synthesis fails with
