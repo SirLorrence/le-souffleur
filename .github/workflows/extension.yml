@@ -44,10 +44,11 @@ jobs:
           3. Turn on Developer mode.
           4. Click \"Load unpacked\" and select the unzipped directory.
 
-          On a device without the le souffleur server, the extension downloads
-          the Kitten-TTS model files (about 90 MB) from Hugging Face the first
-          time you play something, and caches them in the browser. See the
-          README section \"The Chrome extension\" for details."
+          The English Kitten-TTS 2 model files are bundled in the zip, so
+          English voices work on a device without the le souffleur server on
+          first use. Other Kitten languages download a small voice table
+          from Hugging Face on first use. See the README section
+          \"The Chrome extension\" for details."
           if gh release view "$tag" >/dev/null 2>&1; then
             gh release upload "$tag" "$asset" --clobber
             gh release edit "$tag" --notes "$notes"

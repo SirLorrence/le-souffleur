@@ -199,13 +199,18 @@ The Manifest-V3 content security policy allows it (`'wasm-unsafe-eval'`) even
 though remote imports are blocked. The model itself (~330 MB) downloads
 from Hugging Face on first use.
 
-On a device without the server, the extension downloads the model files it
-needs from Hugging Face on first use and caches them in the browser. The
-Kitten engine downloads about 82 MB for the ONNX graph, about 3 MB of
-English pronunciation data, and about 5 MB per voice. The Kokoro engine
-downloads about 330 MB. Until the first download finishes, those voices do
-not speak. Clearing the browser's site data removes the files. Nothing is
-uploaded; the models only travel from Hugging Face to the browser.
+On a device without the server, the release zip bundles the English
+Kitten-TTS 2 model files (about 92 MB), so English voices speak on first
+use with no download. Other languages fetch their small voice table (a few
+MB) on first use. A source clone stays small and downloads everything on
+first use from Hugging Face. A locally packaged zip made with
+`extension/package.sh` includes the models too. The downloaded files are
+cached in the browser. A source clone downloads about 82 MB for the ONNX
+graph, about 3 MB of English pronunciation data, and about 5 MB per voice.
+The Kokoro engine always downloads about 330 MB. Until a download finishes,
+those voices do not speak. Clearing the browser's site data removes the
+files. Nothing is uploaded; the models only travel from Hugging Face to
+the browser.
 
 ## Engines
 

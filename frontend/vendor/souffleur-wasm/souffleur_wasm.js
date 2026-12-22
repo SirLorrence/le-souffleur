@@ -115,17 +115,16 @@ export function extract_text(text) {
 
 /**
  * Normalise to -20 dBFS RMS with a hard peak ceiling (same rule as the
- * server). Returns the normalised samples; gain of 1.0 for silence.
- * @param {Float32Array | number[]} samples
- * @returns {Float32Array}
+ * server). Mutates `samples` in place; returns the gain applied (1.0 for
+ * silence).
+ * @param {Float32Array} samples
+ * @returns {number}
  */
 export function normalize_loudness(samples) {
-    const ptr0 = passArrayF32ToWasm0(samples, wasm.__wbindgen_malloc);
-    const len0 = WASM_VECTOR_LEN;
-    const ret = wasm.normalize_loudness(ptr0, len0);
-    var v2 = getArrayF32FromWasm0(ret[0], ret[1]).slice();
-    wasm.__wbindgen_free(ret[0], ret[1] * 4, 4);
-    return v2;
+    var ptr0 = passArrayF32ToWasm0(samples, wasm.__wbindgen_malloc);
+    var len0 = WASM_VECTOR_LEN;
+    const ret = wasm.normalize_loudness(ptr0, len0, samples);
+    return ret;
 }
 
 /**
@@ -232,6 +231,9 @@ export function word_spans_to_timings(input) {
 function __wbg_get_imports() {
     const import0 = {
         __proto__: null,
+        __wbg___wbindgen_copy_to_typed_array_680b191e71920dc1: function(arg0, arg1, arg2) {
+            new Uint8Array(arg2.buffer, arg2.byteOffset, arg2.byteLength).set(getArrayU8FromWasm0(arg0, arg1));
+        },
         __wbindgen_generic_0000000000000001: function(arg0, arg1) {
             // Cast intrinsic for `Ref(String) -> Externref`.
             const ret = getStringFromWasm0(arg0, arg1);
@@ -250,11 +252,6 @@ function __wbg_get_imports() {
         __proto__: null,
         "./souffleur_wasm_bg.js": import0,
     };
-}
-
-function getArrayF32FromWasm0(ptr, len) {
-    ptr = ptr >>> 0;
-    return getFloat32ArrayMemory0().subarray(ptr / 4, ptr / 4 + len);
 }
 
 function getArrayJsValueFromWasm0(ptr, len) {

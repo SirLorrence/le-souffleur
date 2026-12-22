@@ -11,7 +11,10 @@ export class AudioEngine {
     this._words = [];
     this._lastWord = -1;
     this._cache = new Map();
+    this.onStatus = null;
   }
+
+  _status(msg) { if (typeof this.onStatus === "function") this.onStatus(msg); }
 
   get audio() {
     if (!this._audio) {

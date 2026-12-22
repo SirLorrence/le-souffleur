@@ -23,6 +23,7 @@ export async function startReader({ segments, outline }) {
   reader.render(segments, outline);
 
   const engines = await buildEngines();
+  for (const e of engines) { if ("onStatus" in e) e.onStatus = (msg) => { $("section-label").textContent = msg || ""; }; }
   const byId = new Map(engines.map((e) => [e.id, e]));
   const groups = await voiceOptions(engines);
 

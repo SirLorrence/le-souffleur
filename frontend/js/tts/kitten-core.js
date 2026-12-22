@@ -2,6 +2,10 @@
 // Mirrors server/src/tts/kitten.rs; kept free of DOM/fetch/ORT so it can run
 // under `node --test`. The pipeline: words -> phonemes (caller supplies the
 // G2P) -> token ids -> [0] + ids + [10, 0] chunks -> ONNX -> PCM.
+// The WAV/loudness/timings helpers delegate to the shared wasm build, so
+// initWasm() must have resolved before they are called (same contract as
+// timing.js).
+import { wasmModule } from "../wasm.js";
 
 export { splitWords } from "./timing.js";
 
@@ -132,22 +136,17 @@ function clampInt(v, lo, hi) {
  * punctuation-only words) into `{start, end}` seconds. Missing spans get the
  * gap between their neighbours, mirroring the server. Returns null when the
  * caller should fall back to the proportional schedule (no spans at all).
+ * Delegates to the shared wasm build; `initWasm()` must have resolved.
  */
 export function wordSpansToTimings(wordSpans, audioLen, sampleRate = SAMPLE_RATE) {
-  const spans = wordSpans.slice();
-  for (let i = 0; i < spans.length; i++) {
-    if (spans[i] == null) {
-      let left = 0;
-      for (let j = i - 1; j >= 0; j--) { if (spans[j]) { left = spans[j][1]; break; } }
-      let right = audioLen;
-      for (let j = i; j < spans.length; j++) { if (spans[j]) { right = spans[j][0]; break; } }
-      spans[i] = [left, right];
-    }
-  }
-  return spans.map(([s, e]) => [s / sampleRate, e / sampleRate]);
+  const spans = wordSpans.map((s) => (s == null ? null : [s[0], s[1]]));
+  const json = wasmModule().word_spans_to_timings(
+    JSON.stringify({ spans, audio_len: audioLen, sample_rate: sampleRate }),
+  );
+  return JSON.parse(json);
 }
 
-// ---- loudness (same constants as the server and the wasm shared build) ----
+// ---- loudness (constants kept in sync with crates/souffleur-shared) ----
 
 export const TARGET_RMS = 0.1;
 export const MAX_PEAK = 0.98;
@@ -162,44 +161,23 @@ export function rms(samples) {
   return Math.sqrt(sum / samples.length);
 }
 
+/**
+ * Normalise to -20 dBFS RMS with a hard peak ceiling. Mutates `samples` in
+ * place; returns the gain applied (1.0 for silence). Delegates to the shared
+ * wasm build; `initWasm()` must have resolved.
+ */
 export function normalizeLoudness(samples) {
-  const current = rms(samples);
-  if (current < MIN_RMS) return 1.0;
-  let peak = 0;
-  for (let i = 0; i < samples.length; i++) peak = Math.max(peak, Math.abs(samples[i]));
-  let gain = Math.min(MAX_GAIN, Math.max(MIN_GAIN, TARGET_RMS / current));
-  if (peak * gain > MAX_PEAK) gain = MAX_PEAK / peak;
-  for (let i = 0; i < samples.length; i++) samples[i] *= gain;
-  return gain;
+  return wasmModule().normalize_loudness(samples);
 }
 
 // ---- WAV encoding ---------------------------------------------------------
 
-/** Encode float samples in [-1, 1] as a PCM 16-bit mono WAV (44-byte header). */
+/**
+ * Encode float samples in [-1, 1] as a PCM 16-bit mono WAV (44-byte header).
+ * Delegates to the shared wasm build; `initWasm()` must have resolved.
+ */
 export function encodePcm16Wav(samples, sampleRate) {
-  const bytes = new Uint8Array(44 + samples.length * 2);
-  const view = new DataView(bytes.buffer);
-  const writeStr = (off, s) => { for (let i = 0; i < s.length; i++) view.setUint8(off + i, s.charCodeAt(i)); };
-  writeStr(0, "RIFF");
-  view.setUint32(4, 36 + samples.length * 2, true);
-  writeStr(8, "WAVE");
-  writeStr(12, "fmt ");
-  view.setUint32(16, 16, true);
-  view.setUint16(20, 1, true);
-  view.setUint16(22, 1, true);
-  view.setUint32(24, sampleRate, true);
-  view.setUint32(28, sampleRate * 2, true);
-  view.setUint16(32, 2, true);
-  view.setUint16(34, 16, true);
-  writeStr(36, "data");
-  view.setUint32(40, samples.length * 2, true);
-  let off = 44;
-  for (let i = 0; i < samples.length; i++) {
-    const s = Math.max(-1, Math.min(1, samples[i]));
-    view.setInt16(off, (s * 32767) | 0, true);
-    off += 2;
-  }
-  return bytes;
+  return wasmModule().encode_pcm16_wav(samples, sampleRate);
 }
 
 // ---- .npy parsing (voices_*.npz members) ----------------------------------

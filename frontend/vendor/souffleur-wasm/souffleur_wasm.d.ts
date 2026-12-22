@@ -32,9 +32,10 @@ export function extract_text(text: string): string;
 
 /**
  * Normalise to -20 dBFS RMS with a hard peak ceiling (same rule as the
- * server). Returns the normalised samples; gain of 1.0 for silence.
+ * server). Mutates `samples` in place; returns the gain applied (1.0 for
+ * silence).
  */
-export function normalize_loudness(samples: Float32Array | number[]): Float32Array;
+export function normalize_loudness(samples: Float32Array): number;
 
 /**
  * JS `/\s+/`-equivalent word split. Returns a JSON array of the words.
@@ -73,7 +74,7 @@ export interface InitOutput {
     readonly encode_pcm16_wav: (a: number, b: number, c: number) => [number, number];
     readonly extract_html: (a: number, b: number, c: number, d: number) => [number, number, number, number];
     readonly extract_text: (a: number, b: number) => [number, number, number, number];
-    readonly normalize_loudness: (a: number, b: number) => [number, number];
+    readonly normalize_loudness: (a: number, b: number, c: any) => number;
     readonly split_words: (a: number, b: number) => [number, number];
     readonly syllable_schedule: (a: number, b: number, c: number) => [number, number];
     readonly word_map: (a: number, b: number) => [number, number, number, number];

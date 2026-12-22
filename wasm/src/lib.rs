@@ -86,12 +86,11 @@ pub fn word_spans_to_timings(input: &str) -> Result<String, JsValue> {
 }
 
 /// Normalise to -20 dBFS RMS with a hard peak ceiling (same rule as the
-/// server). Returns the normalised samples; gain of 1.0 for silence.
+/// server). Mutates `samples` in place; returns the gain applied (1.0 for
+/// silence).
 #[wasm_bindgen]
-pub fn normalize_loudness(samples: &[f32]) -> Vec<f32> {
-    let mut v = samples.to_vec();
-    souffleur_shared::loudness::normalize_loudness(&mut v);
-    v
+pub fn normalize_loudness(samples: &mut [f32]) -> f32 {
+    souffleur_shared::loudness::normalize_loudness(samples)
 }
 
 /// Encode float samples as a PCM 16-bit mono WAV (44-byte header).
