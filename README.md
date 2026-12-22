@@ -148,11 +148,17 @@ you are looking at. You do not paste text into the program. The extension
 prefers the local server, but does not require it. It probes
 `http://localhost:8000`. If the server is down, the extension tries to
 start it through a small native messaging host (see below). If that fails,
-the extension falls back to the in-browser Kokoro engine (WebGPU), and
-finally to Web Speech.
+the extension falls back to the engines that run inside the browser: the
+in-browser Kitten-TTS 2 engine, the in-browser Kokoro engine (WebGPU), and
+finally Web Speech.
 
-The build script copies the frontend modules and the vendored WASM build into
-`extension/lib/`:
+Each push to `main` that touches the extension or the frontend republishes a
+GitHub release with a ready-to-load zip. To install without cloning the
+repo, download `le-souffleur-extension-<version>.zip` from the
+[releases page](https://github.com/SirLorrence/le-souffleur/releases), unzip
+it, and use the unzipped directory in step 4 below. To build the extension
+yourself instead, the build script copies the frontend modules and the
+vendored WASM build into `extension/lib/`:
 
 ```bash
 extension/build.sh
@@ -163,11 +169,12 @@ Do these steps in Chrome:
 1. Open `chrome://extensions`.
 2. Turn on Developer mode.
 3. Select "Load unpacked".
-4. Select the `extension/` directory.
+4. Select the unzipped release directory (or `extension/` in a clone).
 5. If you want the extension to start the server when it is not
    running, keep the "Native messaging host" option in `./install.sh`
    (`souffleur install`). The extension works without it. You then start
-   the server yourself, and the fallback is the in-browser Kokoro engine.
+   the server yourself. The fallback is the engines that run inside the
+   browser: Kitten-TTS 2 first, then Kokoro with WebGPU, then Web Speech.
 6. Select the le souffleur icon on the toolbar of a web page. A small pill
    appears on the page. That pill is the player. Use it to play or pause,
    change the speed, pick a voice, or dismiss it.
@@ -192,6 +199,14 @@ The Manifest-V3 content security policy allows it (`'wasm-unsafe-eval'`) even
 though remote imports are blocked. The model itself (~330 MB) downloads
 from Hugging Face on first use.
 
+On a device without the server, the extension downloads the model files it
+needs from Hugging Face on first use and caches them in the browser. The
+Kitten engine downloads about 82 MB for the ONNX graph, about 3 MB of
+English pronunciation data, and about 5 MB per voice. The Kokoro engine
+downloads about 330 MB. Until the first download finishes, those voices do
+not speak. Clearing the browser's site data removes the files. Nothing is
+uploaded; the models only travel from Hugging Face to the browser.
+
 ## Engines
 
 The voice picker shows one group per engine that your computer can use.
@@ -209,8 +224,12 @@ Engines that are not available are hidden.
   available in a browser. The word highlight follows the system speech.
 - **Kokoro (in browser)**: the browser makes the speech with WebGPU. This
   group is available in Chrome or Chromium when WebGPU works, both in the web
-  app and in the browser extension. In the extension it is the fallback when
+  app and in the browser extension. In the extension it is a fallback when
   the server is down and cannot be started. The model downloads on first use.
+- **Kitten-TTS 2 (in browser)**: the browser makes the speech on the CPU.
+  This group is available in the web app and in the extension when no server
+  is reachable. It does not need WebGPU. The model files download from
+  Hugging Face on first use and are cached in the browser.
 
 ### GPU (optional)
 

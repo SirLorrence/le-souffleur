@@ -110,8 +110,12 @@ How it works:
    A second server is never started. If the probe succeeds, the host reports
    `started: false`.
 4. If the host is not installed, or the server cannot be started, the
-   extension falls back to the in-browser Kokoro engine (WebGPU, vendored
-   model code, no server needed). If that also fails, it uses Web Speech.
+   extension falls back to the engines that run inside the browser: the
+   in-browser Kitten-TTS 2 engine (no WebGPU needed), then the in-browser
+   Kokoro engine (WebGPU, vendored model code). If both fail, it uses
+   Web Speech. On such a device the model files download from Hugging Face
+   on first use and are cached in the browser; see the README section
+   "The Chrome extension" for the sizes.
 
 `souffleur install` registers the host when you keep the "Native messaging
 host" option selected. It writes `com.souffleur.host.json` to every browser
