@@ -8,8 +8,11 @@
 //
 // Model files come from the same Hugging Face repo the server-side installer
 // downloads from, cached in the Cache API (~82 MB for the graph + per-voice
-// style tables of ~5 MB). Everything is vendored or fetched at runtime; the
-// extension CSP is satisfied because no code is ever fetched from the network.
+// style tables of ~5 MB). In the extension, the packaged files under
+// models/kitten/ are used first and the Cache API is skipped; a web page
+// always downloads from Hugging Face. Everything is vendored or fetched at
+// runtime; the extension CSP is satisfied because no code is ever fetched
+// from the network.
 import { AudioEngine } from "./audio-engine.js";
 import {
   SAMPLE_RATE,
@@ -52,7 +55,36 @@ const ESPEAK_VOICE = {
   sw: "sw",
 };
 
-async function cachedFetch(url) {
+// Fetch with optional progress reporting. When `onProgress` is given, the
+// body is read in chunks and `onProgress(received, total)` is called after
+// each chunk; `total` is null when the response has no Content-Length.
+// Without `onProgress` the response is returned unread (streamed).
+async function fetchWithProgress(url, onProgress) {
+  const resp = await fetch(url);
+  if (!resp.ok) {
+    throw new Error(`Couldn't fetch ${url} (HTTP ${resp.status}). Check your connection and try again.`);
+  }
+  if (!onProgress) return resp;
+  const total = Number(resp.headers.get("content-length")) || null;
+  if (!resp.body) { onProgress(null, total); return resp; }
+  const reader = resp.body.getReader();
+  const chunks = [];
+  let received = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    chunks.push(value);
+    received += value.length;
+    onProgress(received, total);
+  }
+  return new Response(new Blob(chunks), {
+    status: resp.status,
+    statusText: resp.statusText,
+    headers: resp.headers,
+  });
+}
+
+async function cachedFetch(url, onProgress) {
   let cache = null;
   try {
     if (typeof caches !== "undefined") cache = await caches.open(CACHE_NAME);
@@ -61,16 +93,27 @@ async function cachedFetch(url) {
     const hit = await cache.match(url);
     if (hit) return hit;
   }
-  const resp = await fetch(url);
-  if (!resp.ok) throw new Error(`Couldn't fetch ${url} (HTTP ${resp.status}). Check your connection and try again.`);
+  const resp = await fetchWithProgress(url, onProgress);
   if (cache) {
     try { await cache.put(url, resp.clone()); } catch (_) { /* quota — ignore, still usable */ }
   }
   return resp;
 }
 
-const loadJson = async (url) => (await cachedFetch(url)).json();
-const loadBytes = async (url) => new Uint8Array(await (await cachedFetch(url)).arrayBuffer());
+// Resolve a model file. In an extension context the packaged files under
+// models/kitten/ are tried first (no Cache API for those); on any failure we
+// fall back to Hugging Face. In a web page, always Hugging Face.
+async function fetchModel(relPath, onProgress) {
+  if (typeof chrome !== "undefined" && chrome.runtime?.getURL) {
+    try {
+      return await fetchWithProgress(chrome.runtime.getURL(`models/kitten/${relPath}`), onProgress);
+    } catch (_) { /* packaged file missing or unreadable — use Hugging Face */ }
+  }
+  return cachedFetch(`${MODEL_BASE}/${relPath}`, onProgress);
+}
+
+const loadJson = async (relPath, onProgress) => (await fetchModel(relPath, onProgress)).json();
+const loadBytes = async (relPath, onProgress) => new Uint8Array(await (await fetchModel(relPath, onProgress)).arrayBuffer());
 
 // ---- espeak-ng (lazy, shared across voices) --------------------------------
 
@@ -108,7 +151,7 @@ async function espeakPhonemes(text, lang) {
 let misakiPromise = null;
 function misakiDict() {
   if (!misakiPromise) {
-    misakiPromise = loadJson(`${MODEL_BASE}/g2p/cmu_misaki_us.json`).then((obj) => new Map(Object.entries(obj)));
+    misakiPromise = loadJson("g2p/cmu_misaki_us.json").then((obj) => new Map(Object.entries(obj)));
   }
   return misakiPromise;
 }
@@ -176,8 +219,18 @@ export class KittenBrowserEngine extends AudioEngine {
     return out;
   }
 
+  _downloadProgress(label) {
+    return (received, total) => {
+      if (received == null) { this._status(`${label}…`); return; }
+      const mb = (n) => (n / 1048576).toFixed(0);
+      this._status(total
+        ? `${label}… ${mb(received)} / ${mb(total)} MB`
+        : `${label}… ${mb(received)} MB`);
+    };
+  }
+
   async _config() {
-    if (!this._voicesCfg) this._voicesCfg = await loadJson(`${MODEL_BASE}/config.json`);
+    if (!this._voicesCfg) this._voicesCfg = await loadJson("config.json");
     return this._voicesCfg;
   }
 
@@ -185,11 +238,12 @@ export class KittenBrowserEngine extends AudioEngine {
   async _ready_state() {
     if (!this._ready) {
       this._ready = (async () => {
-        const [config, vocabJson, modelBytes] = await Promise.all([
-          this._config(),
-          loadJson(`${MODEL_BASE}/vocab.json`),
-          loadBytes(`${MODEL_BASE}/kitten_tts_2_mini.onnx`),
-        ]);
+        try {
+          const [config, vocabJson, modelBytes] = await Promise.all([
+            this._config(),
+            loadJson("vocab.json"),
+            loadBytes("kitten_tts_2_mini.onnx", this._downloadProgress("Downloading speech model")),
+          ]);
         const ort = await import(new URL("../../vendor/ort-web/ort.webgpu.min.mjs", import.meta.url).href);
         ort.env.wasm.wasmPaths = new URL("../../vendor/ort-web/", import.meta.url).href;
         ort.env.logLevel = "error";
@@ -200,6 +254,9 @@ export class KittenBrowserEngine extends AudioEngine {
           executionProviders: navigator.gpu ? ["webgpu", "wasm"] : ["wasm"],
         });
         return { config, vocab: new Map(Object.entries(vocabJson)), session, ort };
+        } finally {
+          this._status(null);
+        }
       })();
     }
     return this._ready;
@@ -209,7 +266,12 @@ export class KittenBrowserEngine extends AudioEngine {
   async _voiceTable(lang, key) {
     let perLang = this._tables.get(lang);
     if (!perLang) {
-      const bytes = await loadBytes(`${MODEL_BASE}/voices_${lang}.npz`);
+      let bytes;
+      try {
+        bytes = await loadBytes(`voices_${lang}.npz`, this._downloadProgress("Downloading voice"));
+      } finally {
+        this._status(null);
+      }
       const files = unzipSync(bytes);
       perLang = new Map();
       for (const [name, data] of Object.entries(files)) {

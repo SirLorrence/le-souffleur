@@ -72,7 +72,8 @@ export class KokoroBrowserEngine extends AudioEngine {
     // then encode PCM16 WAV via the shared wasm build.
     const wasm = await initWasm();
     const raw = audio?.audio instanceof Float32Array ? audio.audio : Float32Array.from(audio?.audio ?? []);
-    const samples = wasm.normalize_loudness(raw);
+    wasm.normalize_loudness(raw);
+    const samples = raw;
     const bytes = wasm.encode_pcm16_wav(samples, audio.sampling_rate || 24000);
     const blob = new Blob([bytes], { type: "audio/wav" });
     return { url: URL.createObjectURL(blob), timings: null };

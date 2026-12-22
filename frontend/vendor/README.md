@@ -61,9 +61,19 @@ they download from Hugging Face on first use and are cached by the browser.
 
 ## Models (Kitten-TTS 2 mini)
 
-Model weights are NOT vendored. On first use the browser downloads them from
-https://huggingface.co/KittenML/kitten-tts-2-mini (the same repo the server-side
-installer uses). It downloads `kitten_tts_2_mini.onnx` (~82 MB), `config.json`,
-`vocab.json`, `g2p/cmu_misaki_us.json` (~3 MB, English only) and
-`voices_<lang>.npz` per language used (~1-7 MB). Downloads are cached in the
-browser Cache API (`souffleur-kitten-v1`).
+Model weights are NOT committed to git. The release zip bundles the English
+Kitten-TTS 2 files: `kitten_tts_2_mini.onnx`, `config.json`, `vocab.json`,
+`g2p/cmu_misaki_us.json` and `voices_en.npz`. `extension/package.sh`
+downloads them at package time from
+https://huggingface.co/KittenML/kitten-tts-2-mini (the same repo the
+server-side installer uses), pinned to revision
+8e89ae2a718ee4bb893c67d67657e520e6112faf, and verifies the byte size of each
+file. The files land in `extension/models/`, which git ignores. The browser
+falls back to Hugging Face when the packaged files are absent (a source
+clone, or a zip built with `SKIP_MODEL_DOWNLOAD=1`).
+
+On first use the browser downloads the missing files from Hugging Face and
+caches them in the browser Cache API (`souffleur-kitten-v1`). It downloads
+`kitten_tts_2_mini.onnx` (~82 MB), `config.json`, `vocab.json`,
+`g2p/cmu_misaki_us.json` (~3 MB, English only) and `voices_<lang>.npz` per
+language used (~1-7 MB).
