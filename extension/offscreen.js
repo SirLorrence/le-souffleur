@@ -27,8 +27,8 @@ const DISMISS_GRACE_MS = 1000;
 const sessions = new Map();
 
 let enginesPromise = null;
-function ensureEngines() {
-  if (!enginesPromise) {
+function ensureEngines(force = false) {
+  if (force || !enginesPromise) {
     enginesPromise = (async () => {
       const engines = await buildEngines();
       const byId = new Map(engines.map((e) => [e.id, e]));
@@ -40,6 +40,20 @@ function ensureEngines() {
     });
   }
   return enginesPromise;
+}
+
+// Rebuild the engine list and swap it into every live session. Called when
+// the list may be stale: the offscreen document outlives the server, so an
+// engine list built while the service was down would otherwise hide the
+// server voices (and route playback) forever.
+async function refreshEngines() {
+  const fresh = await ensureEngines(true);
+  for (const s of sessions.values()) {
+    s.engines = fresh.engines;
+    s.byId = fresh.byId;
+    s.groups = fresh.groups;
+  }
+  return fresh;
 }
 
 function sendToTab(tabId, msg) {
@@ -115,9 +129,16 @@ async function broadcastState(tabId) {
   const s = sessions.get(tabId);
   let voices = [];
   if (s) {
+    if (!s.groups.length) {
+      try { await refreshEngines(); } catch (_) { /* keep empty list */ }
+    }
     voices = s.groups;
   } else {
-    try { voices = (await ensureEngines()).groups; } catch (_) { voices = []; }
+    try {
+      let built = await ensureEngines();
+      if (!built.groups.length) built = await refreshEngines();
+      voices = built.groups;
+    } catch (_) { voices = []; }
   }
   let msg;
   if (s) {
@@ -224,7 +245,12 @@ function usableEngine(s) {
 // Start playback from `fromIndex`. When no engine is usable, enter an explicit
 // "error" state (broadcast to the pill) instead of "playing" — otherwise the pill
 // would show a pause icon over dead audio with no way to tell.
-function beginPlayback(tabId, s, fromIndex) {
+async function beginPlayback(tabId, s, fromIndex) {
+  if (!usableEngine(s)) {
+    // The service may have come up after this session was created with an
+    // empty engine list — re-probe once before declaring an error.
+    try { await refreshEngines(); } catch (_) { /* still down */ }
+  }
   if (!usableEngine(s)) {
     s.state = "error";
     broadcastState(tabId);
@@ -258,7 +284,7 @@ async function handlePrepare(tabId, msg) {
     return;
   }
   // play:true folds playback into prepare (single round trip).
-  if (msg.play === true) { beginPlayback(tabId, session, 0); return; }
+  if (msg.play === true) { await beginPlayback(tabId, session, 0); return; }
   await broadcastState(tabId);
 }
 
@@ -285,12 +311,16 @@ async function handlePlayFrom(tabId, msg) {
   }
   const idx = startId ? session.segments.findIndex((s) => s.id === startId) : 0;
   const target = idx >= 0 ? idx : 0;
-  beginPlayback(tabId, session, target);
+  await beginPlayback(tabId, session, target);
 }
 
-function handleToggle(tabId) {
+async function handleToggle(tabId) {
   const s = sessions.get(tabId);
   if (!s) { broadcastState(tabId); return; }
+  if (!usableEngine(s)) {
+    // The service may have come up after this session was created — re-probe.
+    try { await refreshEngines(); } catch (_) { /* still down */ }
+  }
   if (!usableEngine(s)) {
     // No engine: broadcast the error state rather than enter "playing".
     s.state = "error";
@@ -300,7 +330,7 @@ function handleToggle(tabId) {
   const p = s.player;
   if (s.state === "playing") { p.pause(); s.state = "paused"; broadcastState(tabId); return; }
   if (s.state === "paused") { p.play(); s.state = "playing"; broadcastState(tabId); return; }
-  beginPlayback(tabId, s, s.state === "ended" ? 0 : (s.currentIndex || 0));
+  await beginPlayback(tabId, s, s.state === "ended" ? 0 : (s.currentIndex || 0));
 }
 
 async function handleSetSpeed(tabId, msg) {
@@ -324,11 +354,14 @@ async function handleSetVoice(tabId, msg) {
   if (!engineId || !voiceId) return;
   let groups;
   try {
-    groups = (await ensureEngines()).groups;
+    groups = (await refreshEngines()).groups;
   } catch (_) {
+    try { groups = (await ensureEngines()).groups; } catch (_) { return; }
+  }
+  if (!voiceExists(groups, engineId, voiceId)) {
+    console.warn("souffleur offscreen: voice not in list", engineId, voiceId);
     return;
   }
-  if (!voiceExists(groups, engineId, voiceId)) return;
   await savePref("pill.voice", engineId + ":" + voiceId);
   pushRemoteConfig({ voiceValue: engineId + ":" + voiceId }); // tray + CLI
   const s = sessions.get(tabId);
@@ -380,7 +413,8 @@ chrome.runtime.onMessage.addListener((msg) => {
       case "pill:set-speed": return handleSetSpeed(tabId, msg);
       case "pill:set-voice": return handleSetVoice(tabId, msg);
       case "pill:dismiss": return handleDismiss(tabId, msg);
-      case "pill:request-state": return broadcastState(tabId);
+      case "pill:request-state":
+        return refreshEngines().catch(() => {}).then(() => broadcastState(tabId));
       default: return undefined;
     }
   };
