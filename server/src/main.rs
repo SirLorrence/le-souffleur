@@ -430,9 +430,16 @@ async fn main() {
         .fallback_service(ServeDir::new(&frontend_dir).append_index_html_on_directories(true))
         .with_state(state);
 
-    let listener = tokio::net::TcpListener::bind(format!("0.0.0.0:{port}"))
-        .await
-        .unwrap();
+    // Bind dual-stack [::] so both 127.0.0.1 and ::1 answer; `localhost`
+    // resolves to ::1 first on hosts where IPv6 loopback is up, and an
+    // IPv4-only socket made browsers that try ::1 first report the service
+    // as down. Fall back to IPv4-only when IPv6 is unavailable.
+    let listener = match tokio::net::TcpListener::bind(format!("[::]:{port}")).await {
+        Ok(l) => l,
+        Err(_) => tokio::net::TcpListener::bind(format!("0.0.0.0:{port}"))
+            .await
+            .unwrap(),
+    };
     println!("le souffleur on http://localhost:{port}");
     axum::serve(listener, app).await.unwrap();
 }
