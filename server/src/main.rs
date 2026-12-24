@@ -260,13 +260,9 @@ fn default_speed() -> f32 {
 }
 
 async fn post_synthesize(Json(body): Json<SynthBody>) -> Response {
-    rust_synthesize(
-        &body.text,
-        &body.voice_id,
-        body.speed,
-        body.format.as_deref(),
-    )
-    .await
+    // /synthesize always returns raw PCM 16-bit mono WAV (pre-FLAC behavior);
+    // only /synthesize-timing honors `format`.
+    rust_synthesize(&body.text, &body.voice_id, body.speed).await
 }
 
 /// The value for the `X-Souffleur-Timings` header: the timings as a JSON
@@ -284,23 +280,19 @@ fn timing_header(timings: &Option<Vec<(f64, f64)>>) -> String {
     }
 }
 
-/// Run the in-process engines on a blocking thread and return the audio
-/// in the requested format: FLAC when `format` is `Some("flac")` (case
-/// insensitive), otherwise PCM 16-bit mono WAV.
-async fn rust_synthesize(
-    text: &str,
-    voice_id: &str,
-    speed: f32,
-    format: Option<&str>,
-) -> Response {
+/// Run the in-process engines on a blocking thread and return raw
+/// PCM 16-bit mono WAV bytes. Used by `/synthesize` and `/speak`, whose
+/// consumers (pw-play, the web app's legacy fallback) expect raw WAV.
+async fn rust_synthesize(text: &str, voice_id: &str, speed: f32) -> Response {
     let text = text.to_string();
     let voice_id = voice_id.to_string();
     let result =
         tokio::task::spawn_blocking(move || tts::synthesize_timed(&text, &voice_id, speed)).await;
 
     match result {
-        Ok(Ok((samples, sample_rate, timings))) => {
-            encode_audio(&samples, sample_rate, timings.as_deref(), format)
+        Ok(Ok((samples, sample_rate, _timings))) => {
+            let bytes = souffleur_shared::wav::encode_pcm16(&samples, sample_rate);
+            (StatusCode::OK, [(header::CONTENT_TYPE, "audio/wav")], bytes).into_response()
         }
         Ok(Err(e)) => {
             let status = match e {
@@ -365,12 +357,7 @@ fn encode_audio(
                 )
             })
             .unwrap_or(serde_json::Value::Null);
-        (
-            StatusCode::OK,
-            [(header::CONTENT_TYPE, "audio/wav")],
-            Json(json!({ "audio": audio, "timings": timings_json })),
-        )
-            .into_response()
+        (StatusCode::OK, Json(json!({ "audio": audio, "timings": timings_json }))).into_response()
     }
 }
 
@@ -384,7 +371,7 @@ struct SpeakBody {
 }
 
 async fn post_speak(Json(body): Json<SpeakBody>) -> Response {
-    rust_synthesize(&body.text, &body.voice_id, body.speed, None).await
+    rust_synthesize(&body.text, &body.voice_id, body.speed).await
 }
 
 /// Like `/synthesize`, but returns the WAV as base64 JSON together with
