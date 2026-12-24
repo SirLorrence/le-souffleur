@@ -10,6 +10,8 @@ export class AudioEngine {
     this._timings = null;
     this._words = [];
     this._lastWord = -1;
+    // Cache. The bound is set on the next line, so this Map must exist first.
+    this._cache = new Map();
     // Cache bound. 24 is enough to hold a few ahead of the current sentence
     // without unbounded growth. Evicted entries revoke their object URL.
     this._cache.max = 24;
