@@ -27,3 +27,4 @@ espeak-rs = "0.1"
 misaki-rs = { version = "0.12", features = ["espeak"] }
 souffleur-extract = { path = "../crates/souffleur-extract" }
 souffleur-shared = { path = "../crates/souffleur-shared" }
+flacenc = "0.5.1"

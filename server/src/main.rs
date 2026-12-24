@@ -7,7 +7,7 @@ use axum::{
     routing::{get, post},
     Json, Router,
 };
-use axum::http::{header, StatusCode};
+use axum::http::{header, HeaderMap, HeaderName, StatusCode};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use tower_http::services::ServeDir;
@@ -245,6 +245,10 @@ struct SynthBody {
     voice_id: String,
     #[serde(default = "default_speed")]
     speed: f32,
+    /// Requested audio format: `"flac"` for FLAC, or any other value (also
+    /// missing or empty) for WAV.
+    #[serde(default)]
+    format: Option<String>,
 }
 
 fn default_voice() -> String {
@@ -256,19 +260,37 @@ fn default_speed() -> f32 {
 }
 
 async fn post_synthesize(Json(body): Json<SynthBody>) -> Response {
+    // /synthesize always returns raw PCM 16-bit mono WAV (pre-FLAC behavior);
+    // only /synthesize-timing honors `format`.
     rust_synthesize(&body.text, &body.voice_id, body.speed).await
 }
 
-/// Run the in-process Kokoro engine on a blocking thread and encode the result
-/// as PCM 16-bit mono WAV.
+/// The value for the `X-Souffleur-Timings` header: the timings as a JSON
+/// array of `{"start", "end"}` objects, or an empty string when the engine
+/// supplied no timings.
+fn timing_header(timings: &Option<Vec<(f64, f64)>>) -> String {
+    match timings {
+        Some(ts) => serde_json::to_string(
+            &ts.iter()
+                .map(|(start, end)| json!({ "start": start, "end": end }))
+                .collect::<Vec<_>>(),
+        )
+        .unwrap_or_default(),
+        None => String::new(),
+    }
+}
+
+/// Run the in-process engines on a blocking thread and return raw
+/// PCM 16-bit mono WAV bytes. Used by `/synthesize` and `/speak`, whose
+/// consumers (pw-play, the web app's legacy fallback) expect raw WAV.
 async fn rust_synthesize(text: &str, voice_id: &str, speed: f32) -> Response {
     let text = text.to_string();
     let voice_id = voice_id.to_string();
     let result =
-        tokio::task::spawn_blocking(move || tts::synthesize(&text, &voice_id, speed)).await;
+        tokio::task::spawn_blocking(move || tts::synthesize_timed(&text, &voice_id, speed)).await;
 
     match result {
-        Ok(Ok((samples, sample_rate))) => {
+        Ok(Ok((samples, sample_rate, _timings))) => {
             let bytes = souffleur_shared::wav::encode_pcm16(&samples, sample_rate);
             (StatusCode::OK, [(header::CONTENT_TYPE, "audio/wav")], bytes).into_response()
         }
@@ -284,6 +306,58 @@ async fn rust_synthesize(text: &str, voice_id: &str, speed: f32) -> Response {
             Json(json!({ "detail": format!("TTS task failed: {e}") })),
         )
             .into_response(),
+    }
+}
+
+/// Encode the captured PCM into the requested format.
+///
+/// `format` is `Some("flac")` for FLAC audio, otherwise PCM 16-bit mono WAV.
+/// For WAV the audio comes back as base64 in a JSON body; for FLAC the raw
+/// bytes are the body and the timings travel in a header.
+fn encode_audio(
+    samples: &[f32],
+    sample_rate: u32,
+    timings: Option<&[(f64, f64)]>,
+    format: Option<&str>,
+) -> Response {
+    let is_flac = format.map_or(false, |f| f.eq_ignore_ascii_case("flac"));
+    if is_flac {
+        match tts::flac::encode_flac(samples, sample_rate) {
+            Ok(bytes) => {
+                let timings_owned = timings.map(|ts| ts.to_vec());
+                let timings_header = timing_header(&timings_owned);
+                let mut headers = HeaderMap::new();
+                headers.insert(
+                    header::CONTENT_TYPE,
+                    header::HeaderValue::from_static("audio/flac"),
+                );
+                headers.insert(
+                    HeaderName::try_from("x-souffleur-timings")
+                        .unwrap_or(header::CONTENT_TYPE),
+                    header::HeaderValue::from_bytes(timings_header.as_bytes())
+                        .unwrap_or_else(|_| header::HeaderValue::from_static("")),
+                );
+                (StatusCode::OK, headers, bytes).into_response()
+            },
+            Err(msg) => (
+                StatusCode::BAD_GATEWAY,
+                Json(json!({ "detail": msg })),
+            )
+                .into_response(),
+        }
+    } else {
+        let bytes = souffleur_shared::wav::encode_pcm16(samples, sample_rate);
+        let audio = base64::engine::general_purpose::STANDARD.encode(&bytes);
+        let timings_json = timings
+            .map(|ts| {
+                serde_json::Value::Array(
+                    ts.iter()
+                        .map(|(start, end)| json!({ "start": start, "end": end }))
+                        .collect(),
+                )
+            })
+            .unwrap_or(serde_json::Value::Null);
+        (StatusCode::OK, Json(json!({ "audio": audio, "timings": timings_json }))).into_response()
     }
 }
 
@@ -310,24 +384,13 @@ async fn post_synthesize_timing(Json(body): Json<SynthBody>) -> Response {
     let text = body.text;
     let voice_id = body.voice_id;
     let speed = body.speed;
+    let format = body.format;
     let result =
         tokio::task::spawn_blocking(move || tts::synthesize_timed(&text, &voice_id, speed)).await;
 
     match result {
         Ok(Ok((samples, sample_rate, timings))) => {
-            let bytes = souffleur_shared::wav::encode_pcm16(&samples, sample_rate);
-            let audio = base64::engine::general_purpose::STANDARD.encode(&bytes);
-            let timings_json = timings
-                .map(|ts| {
-                    serde_json::Value::Array(
-                        ts.into_iter()
-                            .map(|(start, end)| json!({ "start": start, "end": end }))
-                            .collect(),
-                    )
-                })
-                .unwrap_or(serde_json::Value::Null);
-            (StatusCode::OK, Json(json!({ "audio": audio, "timings": timings_json })))
-                .into_response()
+            encode_audio(&samples, sample_rate, timings.as_deref(), format.as_deref())
         }
         Ok(Err(e)) => {
             let status = match e {

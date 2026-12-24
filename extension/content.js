@@ -181,12 +181,13 @@
   const SVG_PLAY = '<svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor" aria-hidden="true"><path d="M8 5v14l11-7z"/></svg>';
   const SVG_PAUSE = '<svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor" aria-hidden="true"><path d="M7 5h3.6v14H7zM13.4 5H17v14h-3.6z"/></svg>';
   const SVG_SPEAKER = '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" aria-hidden="true"><path d="M4 9.5v5h3.5L12 18.6V5.4L7.5 9.5H4z" fill="currentColor"/><path d="M15.3 9.2a4 4 0 0 1 0 5.6M17.8 6.7a7.4 7.4 0 0 1 0 10.6" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>';
+  const SVG_SPINNER = '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" aria-hidden="true"><path d="M12 4a8 8 0 0 1 8 8" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"/></svg>';
 
   let pill = null; // { host, timeEl, playBtn, speedBtn, voiceBtn, popup, closeBtn }
   let pillShown = false;
   let pillPrepared = false;
   let pillPrepareTimer = 0; // fallback: if no pill:state arrives after prepare, allow retry
-  let pillState = { state: "idle", speed: 1, engineId: "", voiceId: "", remainingSec: 0, totalSec: 0, voices: [] };
+  let pillState = { state: "idle", speed: 1, engineId: "", voiceId: "", remainingSec: 0, totalSec: 0, voices: [], buffering: false };
   let pillFlashTimer = 0;
   let hoverHost = null;
   let hoverSegId = null;
@@ -231,7 +232,9 @@
       ".voice.current{color:#ffd54a}" +
       ".voice .name{overflow:hidden;text-overflow:ellipsis}" +
       ".voice .lang{margin-left:auto;opacity:.5;font-size:10px}" +
-      ".empty{font-size:11px;line-height:1.4;color:rgba(255,255,255,.55);padding:8px}";
+      ".empty{font-size:11px;line-height:1.4;color:rgba(255,255,255,.55);padding:8px}" +
+      ".pill-spin{transform-box:fill-box;transform-origin:center;animation:pill-spin .8s linear infinite}" +
+      "@keyframes pill-spin{to{transform:rotate(360deg)}}";
   }
 
   function buildPill() {
@@ -380,6 +383,7 @@
       remainingSec: Number.isFinite(msg.remainingSec) ? msg.remainingSec : prev.remainingSec,
       totalSec: Number.isFinite(msg.totalSec) ? msg.totalSec : prev.totalSec,
       voices: Array.isArray(msg.voices) ? msg.voices : prev.voices,
+      buffering: msg.buffering === true,
     };
     pillState = next;
     // Offscreen reports whether a session actually exists; a failed/lost
@@ -390,7 +394,13 @@
     else if (!pillPrepared && !(next.totalSec > 0)) pill.timeEl.textContent = "–:–";
     else pill.timeEl.textContent = fmtClock(next.remainingSec);
     const playing = next.state === "playing";
-    pill.playBtn.innerHTML = playing ? SVG_PAUSE : SVG_PLAY;
+    if (next.buffering) {
+      pill.playBtn.innerHTML = SVG_SPINNER;
+      pill.playBtn.setAttribute("aria-busy", "true");
+    } else {
+      pill.playBtn.innerHTML = playing ? SVG_PAUSE : SVG_PLAY;
+      pill.playBtn.setAttribute("aria-busy", "false");
+    }
     pill.playBtn.setAttribute("aria-label", playing ? "Pause" : "Play");
     pill.speedBtn.textContent = fmtSpeed(next.speed);
     if (!pill.popup.hidden) renderVoicePopup();
@@ -425,7 +435,7 @@
       pillShown = true;
       pillPrepared = false;
       voiceSig = null;
-      pillState = { state: "idle", speed: 1, engineId: "", voiceId: "", remainingSec: 0, totalSec: 0, voices: [] };
+      pillState = { state: "idle", speed: 1, engineId: "", voiceId: "", remainingSec: 0, totalSec: 0, voices: [], buffering: false };
       seedPillSpeed();
       buildMap(); // prime element references for hover/click affordances
       sendOffscreen({ type: "pill:request-state" });

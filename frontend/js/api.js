@@ -79,13 +79,16 @@ async function legacySynthesizeUrl(text, voiceId) {
 
 // Returns {url, timings} for the synthesized sentence. `timings` is an array
 // of {start, end} per whitespace-separated word, or null when the server
-// cannot provide them (client then uses proportionalSchedule). Falls back to
-// plain /synthesize on servers that predate /synthesize-timing.
+// cannot provide them (client then uses proportionalSchedule).
+//
+// We request FLAC when the browser can play it, then read the timing header
+// the server puts on that response; otherwise we fall back to the WAV base64
+// body a server predating FLAC understands.
 export async function synthesize(text, voiceId) {
   const resp = await serverFetch("/synthesize-timing", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ text, voice_id: voiceId }),
+    body: JSON.stringify({ text, voice_id: voiceId, format: requestFormat() }),
   });
   if (resp.status === 404 || resp.status === 405) {
     return { url: await legacySynthesizeUrl(text, voiceId), timings: null };
@@ -98,10 +101,39 @@ export async function synthesize(text, voiceId) {
     } catch (_) { /* keep default */ }
     throw new Error(detail);
   }
+  const type = resp.headers.get("content-type") || "";
+  if (type.includes("audio/flac")) {
+    const headerTimings = resp.headers.get("x-souffleur-timings");
+    const bytes = new Uint8Array(await resp.arrayBuffer());
+    const url = URL.createObjectURL(new Blob([bytes], { type: "audio/flac" }));
+    return { url, timings: sanitizeTimings(parseHeaderTimings(headerTimings)) };
+  }
   const body = await resp.json();
   const bytes = Uint8Array.from(atob(body.audio || ""), (c) => c.charCodeAt(0));
   const url = URL.createObjectURL(new Blob([bytes], { type: "audio/wav" }));
   return { url, timings: sanitizeTimings(body.timings) };
+}
+
+// The audio format to request: FLAC when the browser can play it, else a
+// null body so the server returns WAV.
+function requestFormat() {
+  try {
+    if (typeof Audio !== "undefined" && new Audio().canPlayType("audio/flac")) return "flac";
+  } catch (_) { /* fall through */ }
+  return null;
+}
+
+// Parse the timing header the server puts on a FLAC response. It is a JSON
+// array of {start, end} objects, or an empty string when the engine supplied
+// none. Returns null on an empty or malformed header so the caller falls back
+// to the proportional schedule.
+function parseHeaderTimings(header) {
+  if (!header) return null;
+  try {
+    const parsed = JSON.parse(header);
+    if (Array.isArray(parsed)) return parsed;
+  } catch (_) { /* fall through */ }
+  return null;
 }
 
 export async function fetchProviders() {
