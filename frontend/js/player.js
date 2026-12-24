@@ -55,19 +55,22 @@ export class Player {
         onEnd: () => { if (run === this._run) this._advance(); },
         onError: (err) => {
           console.warn("speak failed", err);
-          if (run === this._run) this._advance();
+          if (run === this._run) { this.onBuffering(false); this._advance(); }
         },
       })
       .catch((err) => {
         console.warn("speak failed", err);
-        if (run === this._run) this._advance();
+        if (run === this._run) { this.onBuffering(false); this._advance(); }
       });
   }
 
   _prefetch(index) {
     const engine = this.getEngine();
     if (!engine || !engine.prefetch) return;
-    for (let i = 1; i <= 2; i++) {
+    // depth 2 by default; the engine may widen it when synthesis is fast
+    // relative to the sentence length (see audio-engine prefetchDepth).
+    const depth = engine.prefetchDepth || 2;
+    for (let i = 1; i <= depth; i++) {
       const seg = this.segments[index + i];
       if (seg) engine.prefetch({ text: seg.text, words: splitWords(seg.text) }, this.getVoice());
     }

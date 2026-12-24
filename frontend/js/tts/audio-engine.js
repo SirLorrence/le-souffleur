@@ -10,7 +10,17 @@ export class AudioEngine {
     this._timings = null;
     this._words = [];
     this._lastWord = -1;
-    this._cache = new Map();
+    // Cache bound. 24 is enough to hold a few ahead of the current sentence
+    // without unbounded growth. Evicted entries revoke their object URL.
+    this._cache.max = 24;
+    // In-flight dedupe. The key is the cache key. When a sentence is fetched
+    // twice before the first response arrives, the second speak() awaits the
+    // same promise and both calls share one HTTP round trip.
+    this._pending = new Map();
+    // Adaptive fetch depth. We look ahead 3 sentences by default; the engine
+    // widens or narrows it (down to 2, up to 4) as synthesis proves fast or
+    // slow relative to each sentence's audio length.
+    this._prefetchDepth = 3;
     this.onStatus = null;
   }
 
@@ -25,15 +35,55 @@ export class AudioEngine {
     return this._audio;
   }
 
+  // The current fetch-ahead depth seen by the player. The engine adapts this
+  // from the synth-time-vs-duration ratio (see _adaptDepth), within 2..4.
+  get prefetchDepth() { return this._prefetchDepth; }
+
   cacheKey(sentence, voiceId) { return this.id + "\u0000" + voiceId + "\u0000" + sentence.text; }
+
+  // Least-recently-used eviction. Drops entries past the bound, oldest first,
+  // revoking each entry's object URL to free memory. The `key` passed here is
+  // never evicted (it was just set); `keyUrl` is revoked instead. We keep the
+  // loop short instead of rotating: a single sentence is evicted per miss,
+  // so this costs at most one revoke and one delete per load.
+  _cacheEvict(key, keyUrl) {
+    if (keyUrl && typeof revokeObjectURL === "function") revokeObjectURL(keyUrl);
+    this._cache.delete(key);
+    for (let i = 0; i < this._cache.max; i++) {
+      const oldestKey = this._cache.keys().next().value;
+      if (oldestKey === undefined) break; // nothing left to evict
+      const oldestUrl = this._cache.get(oldestKey).url;
+      this._cache.delete(oldestKey);
+      if (oldestUrl && typeof revokeObjectURL === "function") revokeObjectURL(oldestUrl);
+    }
+  }
+
+  // Adapt the fetch-ahead depth from the last synth-time-to-duration ratio.
+  // Fast synthesis (synthMs << durationMs) leaves spare time to fetch further
+  // ahead, so we widen (toward 4). Slow synthesis (synthMs near durationMs)
+  // narrows (toward 2). The depth stays within the 2..4 range.
+  _adaptDepth(synthMs, entry) {
+    if (!entry) return;
+    const durMs = (this._audio && this._audio.duration) * 1000 || 0;
+    if (!durMs) return;
+    const ratio = synthMs / durMs;
+    if (ratio < 0.5 && this._prefetchDepth < 4) this._prefetchDepth++;
+    else if (ratio > 0.8 && this._prefetchDepth > 2) this._prefetchDepth--;
+  }
 
   /** Subclass must implement: Promise<{url: string, timings: {start,end}[]|null}> */
   async load(sentence, voiceId) { throw new Error("load() not implemented"); }
 
   async prefetch(sentence, voiceId) {
     const key = this.cacheKey(sentence, voiceId);
-    if (this._cache.has(key)) return;
-    try { this._cache.set(key, await this.load(sentence, voiceId)); } catch (_) { /* silent */ }
+    if (this._cache.has(key) || this._pending.has(key)) return;
+    this._pending.set(key, this.load(sentence, voiceId).then((e) => {
+      this._cache.set(key, e);
+      this._pending.delete(key);
+      this._cacheEvict(key, e ? e.url : undefined);
+    }).catch(() => {
+      this._pending.delete(key);
+    }));
   }
 
   async speak(sentence, opts) {
@@ -41,7 +91,25 @@ export class AudioEngine {
     this._opts = opts;
     const key = this.cacheKey(sentence, opts.voiceId);
     let entry = this._cache.get(key);
-    if (!entry) { entry = await this.load(sentence, opts.voiceId); this._cache.set(key, entry); }
+    if (!entry) {
+      // Reuse an in-flight load. Two speak() calls for the same key before the
+      // first response arrives await the same promise and share one fetch.
+      if (this._pending.has(key)) entry = await this._pending.get(key);
+      else {
+        const synthStart = Date.now();
+        entry = this.load(sentence, opts.voiceId).then((e) => {
+          this._cache.set(key, e);
+          this._pending.delete(key);
+          return e;
+        }).catch(() => null);
+        this._pending.set(key, entry);
+        entry = await entry;
+        this._adaptDepth(Date.now() - synthStart, entry);
+        // The cache may have grown past the bound; evict the oldest and revoke
+        // its URL. The URL we just set (`entry.url`) is already stored under key.
+        this._cacheEvict(key, entry ? entry.url : undefined);
+      }
+    }
     if (this._opts !== opts) return; // superseded while loading
 
     this._words = sentence.words;

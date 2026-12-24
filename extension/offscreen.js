@@ -126,6 +126,7 @@ async function broadcastState(tabId) {
       engineId: s.engineId || "", voiceId: s.voiceId || "",
       remainingSec: remainingSeconds(s), totalSec: totalSeconds(s), voices,
       hasSession: true,
+      buffering: s.buffering === true,
     };
   } else {
     const persisted = await loadPersisted();
@@ -135,6 +136,7 @@ async function broadcastState(tabId) {
       engineId: parsed ? parsed.engineId : "", voiceId: parsed ? parsed.voiceId : "",
       remainingSec: 0, totalSec: 0, voices,
       hasSession: false,
+      buffering: false,
     };
   }
   sendToTab(tabId, msg);
@@ -178,7 +180,7 @@ async function createSession(tabId, segments) {
   const session = {
     segments, segWordCounts, totalWords, speed, byId, engines, groups,
     engineId, voiceId,
-    state: "idle", currentIndex: 0, lastWord: -1, createdAt: Date.now(),
+    state: "idle", currentIndex: 0, lastWord: -1, createdAt: Date.now(), buffering: false,
   };
   // Mirror the effective choice back into pill prefs so the reader page and the
   // next pill session agree (no-op values cost nothing).
@@ -201,6 +203,10 @@ async function createSession(tabId, segments) {
     onEnded: () => {
       session.state = "ended";
       sendToTab(tabId, { type: "souffleur:stop" });
+      enqueueTab(tabId, () => broadcastState(tabId));
+    },
+    onBuffering: (b) => {
+      session.buffering = b;
       enqueueTab(tabId, () => broadcastState(tabId));
     },
   });
