@@ -40,6 +40,12 @@ export class Player {
     const sentence = { text: seg.text, words: splitWords(seg.text) };
     this.onBuffering(true);
 
+    // Start filling the lookahead buffer immediately (not only once audio
+    // starts), so sentences after the first are synthesizing while sentence
+    // one is still loading or playing. In-flight dedupe keeps the onStart
+    // call below from duplicating these.
+    this._prefetch(index);
+
     engine
       .speak(sentence, {
         voiceId: this.getVoice(),
