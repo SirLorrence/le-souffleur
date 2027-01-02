@@ -178,6 +178,14 @@ engine is hidden. The program does not fail. If the server is unreachable
 frontend substitutes the client-side engines instead: `kokoro-browser` when
 WebGPU is available, plus `webspeech`.
 
+## The audio formats
+
+The frontend asks for FLAC when it can play it. It sends `format: flac` and
+checks `canPlayType("audio/flac")`; the server returns a FLAC file with the
+timings in an `X-Souffleur-Timings` header. If the browser cannot play FLAC or
+the server is older, the frontend sends WAV and reads the timings from the JSON
+body instead.
+
 ## The language filter
 
 The installer (`souffleur install`, step 4) lets you keep only a subset of the

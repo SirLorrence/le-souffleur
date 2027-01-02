@@ -6,6 +6,7 @@
 
 pub mod kitten;
 pub mod kokoro;
+pub mod flac;
 
 use std::fmt;
 use std::sync::{Arc, OnceLock, RwLock};
@@ -167,17 +168,17 @@ impl fmt::Display for TtsError {
 impl std::error::Error for TtsError {}
 
 /// Synthesize `text` with `voice_id`. Returns (samples in [-1.0, 1.0],
-/// sample rate in Hz). The audio is loudness-normalised.
+/// sample rate in Hz). The audio is loudness-normalised. This is the
+/// non-timed form of [`synthesize_timed`].
 pub fn synthesize(text: &str, voice_id: &str, speed: f32) -> Result<(Vec<f32>, u32), TtsError> {
     let (samples, sample_rate, _timings) = synthesize_timed(text, voice_id, speed)?;
     Ok((samples, sample_rate))
 }
 
-/// Like [`synthesize`], but also returns per-word `(start, end)` timings in
-/// seconds when the engine can provide them. Kitten reports real timings from
-/// the model's per-token durations; Kokoro reports a syllable-weighted
-/// schedule; both may be `None`, in which case the client falls back to its
-/// approximate proportional schedule.
+/// Also returns per-word `(start, end)` timings in seconds when the engine can
+/// provide them. Kitten reports real timings from the model's per-token
+/// durations; Kokoro reports a syllable-weighted schedule; both may be `None`,
+/// in which case the client falls back to its approximate proportional schedule.
 pub fn synthesize_timed(
     text: &str,
     voice_id: &str,
@@ -254,8 +255,7 @@ pub(crate) fn language_filter() -> Option<Vec<String>> {
     }
 }
 
-/// Whether the language filter (if any) allows the given language code.
-///
+/// Whether the language filter (if any) allows the given language code.///
 /// Returns `true` when no filter file is present, and otherwise when the code
 /// is listed. An empty/all-comments filter lists nothing, so this is `false`
 /// for every language.
